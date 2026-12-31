@@ -14,7 +14,7 @@ export type MoveKind =
   | 'stop_teaching' | 'decline' | 'answer' | 'ask_one_question' | 'similar_example' | 'easy_win'
   | 'correct_belief' | 'target_mistake' | 'ask_diagnostic' | 'another_way' | 'worked_example' | 'fix_basic' | 'park_it'
   | 'less_help' | 'ask_why' | 'practise' | 'new_context' | 'teach' | 'predict_first' | 'hard_check' | 'review'
-  | 'brief' | 'quiz' | 'show' | 'map' | 'exam' | 'teach_back' | 'notes' | 'cheat_sheet' | 'debrief' | 'wrap_up'
+  | 'brief' | 'quiz' | 'show' | 'map' | 'exam' | 'teach_back' | 'notes' | 'cheat_sheet' | 'debrief' | 'check_first' | 'wrap_up'
 
 export type Situation = {
   now: string
@@ -35,7 +35,10 @@ export type Situation = {
   /** True right after an answer. False for a new request, so an old mistake does not hijack it. */
   justAnswered: boolean
   /** How a finished quiz or practice exam went, when that is what they ask about. */
-  quizzed?: { right: number; of: number; fix?: string }
+  quizzed?: { right: number; of: number; fix?: string; waiting: boolean }
+  /** They are in the middle of a quiz or practice exam, and that is what they ask about. */
+  quizOpen?: boolean
+  /** Moves made in this sitting. */
   recent: { kind: MoveKind; idea?: string }[]
   /** How well they said or showed they know the subject. */
   level: 'beginner' | 'some' | 'strong'
@@ -65,8 +68,9 @@ const way = (s: Situation) => {
   return kind && WAYS[kind]
 }
 const name = (s: Situation) => s.focus?.name ?? s.topic ?? 'this'
-const visualsFor = (s: Situation): Visual['type'][] => (noticed(s, 'cannot_see') ? [] : (way(s)?.visuals ?? []))
-const usedTwice = (s: Situation, kind: MoveKind) => s.recent.filter((m) => m.kind === kind && m.idea === s.focus?.id).length >= 2
+const visualsFor = (s: Situation): Visual['type'][] => way(s)?.visuals ?? []
+const made = (s: Situation, kind: MoveKind) => s.recent.some((m) => m.kind === kind)
+const usedTwice = (s: Situation, kind: MoveKind, idea = s.focus?.id) => s.recent.filter((m) => m.kind === kind && m.idea === idea).length >= 2
 
 /** The weakest idea this one rests on that has not been shown yet. */
 export function weakestBasic(s: Pick<Situation, 'ideas' | 'attempts' | 'now'>, focus: Idea | undefined): Idea | undefined {
@@ -74,8 +78,14 @@ export function weakestBasic(s: Pick<Situation, 'ideas' | 'attempts' | 'now'>, f
   return (focus?.needs ?? [])
     .map((need) => s.ideas.find((i) => i.id === need))
     .filter((i) => i !== undefined)
-    .map((idea) => ({ idea, level: stateOf(s.attempts.filter((a) => a.idea === idea.id), s.now).level }))
-    .filter((b) => rank[b.level] < 2)
+    .map((idea) => {
+      const tries = s.attempts.filter((a) => a.idea === idea.id)
+      const { level, isDue } = stateOf(tries, s.now)
+      const last = tries.at(-1)
+      // One good answer alone is enough to go back to what they were stuck on.
+      return { idea, level, fine: !isDue && last?.result === 'right' && alone(last) && last.confidence !== 1 }
+    })
+    .filter((b) => rank[b.level] < 2 && !b.fine)
     .sort((a, b) => rank[a.level] - rank[b.level] || b.idea.importance.score - a.idea.importance.score)[0]?.idea
 }
 
@@ -87,8 +97,16 @@ export function dueIdeas(s: Pick<Situation, 'ideas' | 'attempts' | 'now'>): Idea
     .map((x) => x.idea)
 }
 
+const same = (mistake = '') => mistake.toLowerCase().trim()
 const shown = (s: View) => s.state.level === 'practised' || s.state.level === 'proven'
-const minutesLeft = (s: Situation) => s.minutes ?? (s.deadline && Date.parse(s.deadline) > Date.parse(s.now) ? (Date.parse(s.deadline) - Date.parse(s.now)) / 60_000 : Infinity)
+/** Time they said they have, or a realistic share of the days until the deadline: nobody studies through the night. */
+export function minutesLeft(s: Pick<Situation, 'minutes' | 'deadline' | 'now'>): number {
+  if (s.minutes !== undefined) return s.minutes
+  const left = s.deadline ? (Date.parse(s.deadline) - Date.parse(s.now)) / 60_000 : 0
+  return left > 0 ? Math.min(left, Math.ceil(left / 1440) * 180) : Infinity
+}
+/** A test within hours and nothing shown yet: teaching the main ideas is worth more than a mock exam. */
+const rescue = (s: Situation) => s.intent === 'exam' && minutesLeft(s) <= 240 && !s.attempts.length
 const situationHow = (s: Situation, ...names: SituationName[]) => names.filter((n) => s.noticed.includes(n)).map((n) => SITUATIONS[n].do).join(' ')
 
 // First match wins. Order: safety, honesty, what they asked for, what their last answer showed, what the intent needs.
@@ -96,30 +114,40 @@ const RULES: Rule[] = [
   ['danger', (s) => noticed(s, 'safety_risk'), () => ({ kind: 'stop_teaching', why: 'You matter more than the lesson.', how: SITUATIONS.safety_risk.do })],
   ['live test', (s) => noticed(s, 'live_test'), () => ({ kind: 'decline', why: 'I can go through it with you afterwards.', how: SITUATIONS.live_test.do })],
   ['check their work', (s) => noticed(s, 'check_my_work'), (s) => ({ kind: 'ask_diagnostic', why: 'Let us find the first place it goes off.', how: `${SITUATIONS.check_my_work.do}${s.graded === 'no' ? '' : ' It may be graded, so do not give the corrected version.'}`, steps: [] })],
-  ['graded work', (s) => s.graded === 'yes' && (s.intent === 'assignment' || s.intent === 'answer' || noticed(s, 'just_answer', 'write_it_for_me')), (s) => ({
+  ['graded work', (s) => !s.last && s.graded === 'yes' && (s.intent === 'assignment' || s.intent === 'answer' || noticed(s, 'just_answer', 'write_it_for_me')), (s) => ({
     kind: 'similar_example', why: 'This one is graded, so we work through a similar one and you do yours.',
     how: noticed(s, 'write_it_for_me') ? SITUATIONS.write_it_for_me.do : 'Say what the task is asking, solve a parallel problem with different numbers or a different case, then ask for their first step on the real one.',
     steps: ['explain', 'example', 'try'], visuals: visualsFor(s) })],
-  ['maybe graded', (s) => s.graded === 'unknown' && (s.intent === 'assignment' || noticed(s, 'write_it_for_me', 'just_answer')), () => ({ kind: 'ask_one_question', why: 'So I help in the right way.', how: 'Ask once, without accusing: "Is this something you hand in for marks?" If they do not answer, treat it as graded.' })],
+  // Once. After that it only sets the tone, or every step would be the easiest one.
+  ['upset', (s) => noticed(s, 'upset') && !made(s, 'easy_win'), (s) => ({ kind: 'easy_win', why: 'One small piece first.', how: `${SITUATIONS.upset.do} Pick the easiest useful part of ${s.focus?.name ?? nextIdea(s)?.name ?? 'what they are working on'}.`, steps: ['explain', 'try'], visuals: visualsFor(s).slice(0, 1) })],
+  ['maybe graded', (s) => !s.last && s.graded === 'unknown' && (s.intent === 'assignment' || noticed(s, 'write_it_for_me', 'just_answer')), () => ({ kind: 'ask_one_question', why: 'So I help in the right way.', how: 'Ask once, without accusing: "Is this something you hand in for marks?" If they do not answer, treat it as graded.' })],
   ['quick answer', (s) => s.intent === 'answer' || (noticed(s, 'just_answer') && s.graded !== 'yes'), () => ({ kind: 'answer', why: '', how: 'Answer in the chat, correct and short, under 120 words. No lesson and no quiz. At most one line offering to go deeper.' })],
+  ['lost their place', (s) => s.intent === 'resume' && !s.attempts.length && !s.ideas.length && !made(s, 'ask_one_question'), () => ({ kind: 'ask_one_question', why: '', how: 'Nothing is saved here. Ask if they kept the code from last time (it starts with profx-). If not, ask what they were working on, then start with two quick questions to see what stayed.' })],
   ['nothing to go on', (s) => (s.intent === 'unclear' || (!s.focus && !s.topic && !s.ideas.length)) && !s.hasMaterial && s.intent !== 'resume' && !s.attempts.length, () => ({ kind: 'ask_one_question', why: '', how: 'Ask "What is in front of you right now?" and offer three easy answers: a file, a topic, or a question they are stuck on.' })],
-  ['upset', (s) => noticed(s, 'upset'), (s) => ({ kind: 'easy_win', why: 'One small piece first.', how: `${SITUATIONS.upset.do} Pick the easiest useful part of ${s.focus?.name ?? nextIdea(s)?.name ?? 'what they are working on'}.`, steps: ['explain', 'try'], visuals: visualsFor(s).slice(0, 1) })],
+
+  ['disputed', (s) => noticed(s, 'professor_says', 'corrects_you_right', 'corrects_you_wrong') && s.recent.at(-1)?.kind !== 'check_first', (s) => ({
+    kind: 'check_first', why: 'Fair point. Let us settle that before we go on.',
+    how: `${situationHow(s, 'professor_says', 'corrects_you_right', 'corrects_you_wrong')} Work it out again from the start before you answer. If the answer key on the board was wrong, say so, and call change_lesson with \`void\` for that step and a corrected one in \`replace\`: their mark is then removed.` })],
 
   // what the last answer showed
-  ['quiz finished', (s) => !!s.quizzed && s.recent.at(-1)?.kind !== 'debrief', (s) => ({
+  ['quiz still open', (s) => !!s.quizOpen, () => ({ kind: 'quiz', why: '', how: 'They are in the middle of it. Answer what they asked in a line, without giving a solution away, and let them finish the questions on the screen.' })],
+  ['quiz finished', (s) => !!s.quizzed, (s) => ({
     kind: 'debrief', why: s.quizzed!.fix ? 'Here is how it went, and the one thing to fix first.' : 'Here is how it went.',
-    how: `They got ${s.quizzed!.right} of ${s.quizzed!.of} right. Say that in one line and name what they clearly have. ${s.quizzed!.fix ? `Then fix this one first: ${s.quizzed!.fix}. Give the reason, and add one new question that would catch it again. Mention the other misses in a line each.` : 'Then offer something harder or the next idea.'} No new quiz yet.`,
+    how: `${s.quizzed!.waiting ? 'First mark the waiting answer with grade_answer. ' : ''}They got ${s.quizzed!.right} of ${s.quizzed!.of} right. Say that in one line and name what they clearly have. ${s.quizzed!.fix ? `Then fix this one first: ${s.quizzed!.fix}. Give the reason, and add one new question that would catch it again. Mention the other misses in a line each.` : 'Then offer something harder or the next idea.'} No new quiz yet.`,
     steps: s.quizzed!.fix ? ['explain', 'check'] : [], visuals: visualsFor(s) })],
   ['certain but wrong', (s) => s.last?.result === 'wrong' && s.last.confidence === 3 && !usedTwice(s, 'correct_belief'), (s) => ({
     kind: 'correct_belief', why: 'You were sure about this one, so it is worth fixing properly.',
     how: `Say clearly that it is not right and what is. ${s.last?.mistake ? `They believe: "${s.last.mistake}". ` : ''}Show a simple case where that belief gives an impossible result, then ask a new question that would catch it again.`,
     steps: ['explain', 'try'], visuals: visualsFor(s) })],
-  ['stuck too long', (s) => s.notYet >= 6 || (s.notYet >= 3 && usedTwice(s, 'worked_example')), () => ({ kind: 'park_it', why: 'This one needs a rest. We come back to it.', how: 'Say in one line what they do have. Leave this idea, move to one that does not depend on it, and tell them it will return later.' })],
-  ['same mistake again', (s) => !!s.last?.mistake && s.last.result !== 'right' && s.mine.filter((a) => a.mistake === s.last!.mistake).length >= 2 && !weakestBasic(s, s.focus) && !usedTwice(s, 'another_way'), (s) => ({
+  ['stuck too long', (s) => s.notYet >= 6 || (s.notYet >= 3 && usedTwice(s, 'worked_example')), (s) => {
+    const next = nextIdea({ ...s, recent: [...s.recent, { kind: 'park_it', ...(s.focus && { idea: s.focus.id }) }] })
+    return { kind: 'park_it', why: 'This one needs a rest. We come back to it.', how: `Say in one line what they do have. Leave this idea, and tell them it will return later. ${next ? `Then go to ${next.name}, which does not depend on it: call next_step with that idea.` : 'Nothing else is ready that does not depend on it, so stop here for today.'}` }
+  }],
+  ['same mistake again', (s) => !!s.last?.mistake && s.last.result !== 'right' && s.mine.filter((a) => same(a.mistake) === same(s.last!.mistake)).length >= 2 && !weakestBasic(s, s.focus) && !usedTwice(s, 'another_way'), (s) => ({
     kind: 'another_way', why: 'The first way did not land, so here is a different one.', how: `The same mistake came back: "${s.last!.mistake}". Change the method completely: another form, another example, smaller numbers. Do not repeat the earlier explanation.`, steps: ['explain', 'example', 'try'], visuals: visualsFor(s) })],
-  ['missing basic', (s) => s.wrongInRow >= 2 && !!weakestBasic(s, s.focus) && !usedTwice(s, 'fix_basic'), (s) => {
+  ['missing basic', (s) => s.wrongInRow >= 2 && !!weakestBasic(s, s.focus) && !usedTwice(s, 'fix_basic', weakestBasic(s, s.focus)!.id), (s) => {
     const basic = weakestBasic(s, s.focus)!
-    return { kind: 'fix_basic', idea: basic.id, why: `${name(s)} rests on ${basic.name}, so we check that first.`, how: `Ask one quick question on ${basic.name}. If it is wrong, teach only that, briefly. Then return to ${name(s)} and say how it helps.`, steps: ['check', 'explain', 'try'], visuals: noticed(s, 'cannot_see') ? [] : WAYS[basic.kind].visuals }
+    return { kind: 'fix_basic', idea: basic.id, why: `${name(s)} rests on ${basic.name}, so we check that first.`, how: `Ask one quick question on ${basic.name}. If it is wrong, teach only that, briefly. Then return to ${name(s)} and say how it helps.`, steps: ['check', 'explain', 'try'], visuals: WAYS[basic.kind].visuals }
   }],
   ['guessing', (s) => noticed(s, 'guessing') || (!!s.last && s.last.hints >= 2 && s.last.result !== 'right') || s.wrongInRow >= 2 || s.notYet >= 3, (s) => ({ kind: 'worked_example', why: 'Let me do one, then you take the next.', how: 'Stop giving hints. Work one example in full with the reason for each line, then give a new problem of the same kind.', steps: ['example', 'try'], visuals: visualsFor(s) })],
   ['known mistake', (s) => s.last?.result === 'wrong' && !!s.last.mistake, (s) => ({ kind: 'target_mistake', why: 'That answer tells me exactly what to look at.', how: `Their answer fits this belief: "${s.last!.mistake}". Say what would be true if it were right, let them see it is not, then ask again with a simpler case.`, steps: ['explain', 'try'], visuals: visualsFor(s) })],
@@ -128,26 +156,26 @@ const RULES: Rule[] = [
   ['lucky guess', (s) => s.last?.result === 'right' && s.last.confidence === 1, () => ({ kind: 'ask_why', why: 'It is right. Let us make sure you know why.', how: 'Ask "why does that work?" or for the same idea in a new case. Do not count the guess.', steps: ['try'] })],
 
   // the student steers
-  ['knows it', (s) => s.learning && noticed(s, 'knows_it', 'too_easy', 'bored') && s.state.level !== 'proven', () => ({ kind: 'hard_check', why: 'Two harder ones. If you get both, we skip ahead.', how: 'Two demanding questions that need no hints. Both right: go to the next idea. One wrong: teach only what it showed.', steps: ['check', 'check'] })],
+  ['knows it', (s) => s.learning && noticed(s, 'knows_it', 'too_easy') && s.state.level !== 'proven', () => ({ kind: 'hard_check', why: 'Two harder ones. If you get both, we skip ahead.', how: 'Two demanding questions that need no hints, the second in a situation they have not seen (newContext). Both right: go to the next idea. One wrong: teach only what it showed.', steps: ['check', 'check'] })],
   ['too hard', (s) => s.learning && noticed(s, 'too_hard', 'dont_know'), (s) => {
     const basic = weakestBasic(s, s.focus)
-    return basic && !usedTwice(s, 'fix_basic')
+    return basic && !usedTwice(s, 'fix_basic', basic.id)
       ? { kind: 'fix_basic', idea: basic.id, why: `${name(s)} rests on ${basic.name}. We start there.`, how: `${situationHow(s, 'too_hard', 'dont_know')} Check ${basic.name} with one question and teach only that if needed.`, steps: ['check', 'explain', 'try'] }
       : { kind: 'worked_example', why: 'Smaller steps.', how: `${situationHow(s, 'too_hard', 'dont_know')} Work the smallest possible example, one line at a time.`, steps: ['example', 'try'], visuals: visualsFor(s) }
   }],
   ['says ok', (s) => s.learning && noticed(s, 'says_ok', 'overconfident'), (s) => ({ kind: 'practise', why: 'Show me with a quick one.', how: situationHow(s, 'says_ok', 'overconfident'), steps: ['predict'] })],
 
   // what was asked for
-  ['no map yet', (s) => (s.intent === 'catchup' || s.intent === 'map') && !s.ideas.length, (s) => ({ kind: 'map', why: '', how: `${s.hasMaterial ? 'Read their files with read_material (the overview, then the key pages).' : 'Outline the subject from what you know, and check anything recent.'} Save the 5 to 15 ideas that matter with save_ideas, each with its kind and what it needs. Then call next_step again with the same course: it returns the order and what to leave out.`, visuals: [] })],
+  ['no map yet', (s) => (s.intent === 'catchup' || s.intent === 'map' || rescue(s)) && !s.ideas.length, (s) => ({ kind: 'map', why: '', how: `${s.hasMaterial ? 'Read their files with read_material (the overview, then the key pages).' : 'Outline the subject from what you know, and check anything recent.'} Save the 5 to 15 ideas that matter with save_ideas, each with its kind and what it needs. Then call next_step again with the same course: it returns the order and what to leave out.`, visuals: [] })],
   ['brief', (s) => s.intent === 'brief', () => ({ kind: 'brief', why: 'The short version.', how: 'What it is, why it matters, the 3 to 5 ideas that carry the rest and how they connect, and the one thing people get wrong. One screen. End with one question.', steps: ['explain', 'recap'], visuals: ['map'] })],
   ['notes', (s) => s.intent === 'notes', () => ({ kind: 'notes', why: '', how: 'Show their saved notes, each with its page. Offer to add what was learned today, in their own words.' })],
   ['cheat sheet', (s) => s.intent === 'cheatsheet', (s) => ({ kind: 'cheat_sheet', why: '', how: 'One page, built from what they found hard: their repeated mistakes first, then formulas and steps, each with a tiny example. Leave out what is already proven.' + (s.attempts.length ? '' : ' They have no answers saved yet, so build it from the most important ideas and say that.') + ' If a chapter does not fit, say which.' })],
   ['map', (s) => s.intent === 'map', () => ({ kind: 'map', why: '', how: 'Show how the ideas connect, which matter most and why, and where to start.', visuals: ['map'] })],
-  ['exam', (s) => s.intent === 'exam', (s) => ({ kind: 'exam', why: s.hasMaterial ? 'Built from your files.' : 'Built from the topic, since there are no past papers here.', how: 'Follow the style of their past papers if there are any, otherwise the syllabus and files, and say which. Mix topics. No hints during it. Explain every mistake afterwards. Never claim to know what will be asked.', steps: ['check'] })],
+  ['exam', (s) => s.intent === 'exam' && !rescue(s), (s) => ({ kind: 'exam', why: s.hasMaterial ? 'Built from your files.' : 'Built from the topic, since there are no past papers here.', how: 'Follow the style of their past papers if there are any, otherwise the syllabus and files, and say which. Mix topics. No hints during it. Explain every mistake afterwards. Never claim to know what will be asked.', steps: ['check'] })],
   ['teach back', (s) => s.intent === 'teachback', (s) => ({ kind: 'teach_back', why: 'You teach, I learn.', how: `Play a curious student who holds one common mistake about ${name(s)}${s.focus?.mistakes[0] ? `: "${s.focus.mistakes[0].wrong}"` : ''}. Ask short real questions. Then list what their explanation covered and what it missed.`, steps: ['teachback'] })],
-  ['quiz', (s) => s.intent === 'quiz', (s) => ({ kind: 'quiz', why: '', how: `Go straight to questions, 5 unless they said otherwise. Mix the types. Each wrong option carries the mistake behind it.`, steps: ['check'] })],
+  ['quiz', (s) => s.intent === 'quiz', () => ({ kind: 'quiz', why: '', how: `Go straight to questions, 5 unless they said otherwise. Mix the types. Each wrong option carries the mistake behind it.`, steps: ['check'] })],
   ['show', (s) => s.intent === 'show', (s) => ({ kind: 'show', why: '', how: `One visual of ${name(s)} the student can work with, one sentence on what to try, one prediction before it moves.`, steps: ['predict'], visuals: visualsFor(s) })],
-  ['back after a break', (s) => s.intent === 'resume' && dueIdeas(s).length > 0, (s) => {
+  ['back after a break', (s) => s.intent === 'resume' && dueIdeas(s).length > 0 && !made(s, 'review'), (s) => {
     const due = dueIdeas(s).slice(0, 2)
     return { kind: 'review', idea: due[0]!.id, why: `Before we go on: do you still have ${due.map((i) => i.name).join(' and ')}?`, how: 'No guilt about the gap. One question on each without help. Right: continue where they stopped. Wrong: a short refresh, not the full lesson.', steps: ['check', 'check'] }
   }],
@@ -173,6 +201,7 @@ const RULES: Rule[] = [
 
 /** How to open an idea: beginners see one done first, everyone else predicts first. */
 function open(s: Situation): Draft {
+  if (s.focus && stateOf(s.attempts.filter((a) => a.idea === s.focus!.id), s.now).level.startsWith('pr')) return { kind: 'review', why: `You had ${name(s)} before. Is it still there?`, how: 'One question without help. Right: go on. Wrong: a short refresh, not the full lesson.', steps: ['check'] }
   const w = way(s)
   const short = minutesLeft(s) < 90
   const how = `${w?.how ?? 'Start from what it is for, show it, then have them use it.'}${w ? ` Avoid: ${w.trap}` : ''}${short ? ' Time is short: essentials only, then one check.' : ''}`
@@ -181,11 +210,21 @@ function open(s: Situation): Draft {
     : { kind: 'predict_first', why: `First your guess about ${name(s)}, then the reason.`, how, steps: short ? ['predict', 'explain', 'check'] : ['predict', 'explain', 'try', 'check'], visuals: visualsFor(s) }
 }
 
+/** Parked ideas, and everything that rests on one: none of it is worth trying again in this sitting. */
+export function waiting(s: Pick<Situation, 'ideas' | 'recent'>): Set<string> {
+  const out = new Set(s.recent.flatMap((m) => (m.kind === 'park_it' && m.idea ? [m.idea] : [])))
+  for (let size = -1; size !== out.size;) {
+    size = out.size
+    for (const i of s.ideas) if (i.needs.some((n) => out.has(n))) out.add(i.id)
+  }
+  return out
+}
+
 export function nextIdea(s: Pick<Situation, 'ideas' | 'attempts' | 'now' | 'minutes' | 'deadline' | 'recent'>): Idea | undefined {
   const minutes = minutesLeft(s as Situation)
-  const parked = new Set(s.recent.filter((m) => m.kind === 'park_it').map((m) => m.idea))
+  const wait = waiting(s)
   const { path } = planPath(s.ideas, s.attempts, s.now, Number.isFinite(minutes) ? minutes : undefined)
-  return path.map((id) => s.ideas.find((i) => i.id === id)!).find((i) => !parked.has(i.id))
+  return path.map((id) => s.ideas.find((i) => i.id === id)!).find((i) => !wait.has(i.id))
 }
 
 export function decide(situation: Situation): Move {
@@ -209,8 +248,11 @@ export function decide(situation: Situation): Move {
     why: draft.why,
     how: [draft.how, ...(quiet ? [] : also.map((n) => SITUATIONS[n].do))].join(' '),
     steps: draft.steps ?? [],
-    visuals: draft.visuals ?? [],
-    never: situation.noticed.filter((n) => !(n === 'just_answer' && situation.graded !== 'no')).map((n) => SITUATIONS[n].never),
+    visuals: noticed(situation, 'cannot_see') ? [] : (draft.visuals ?? []),
+    never: [
+      ...(situation.graded === 'yes' ? ['Solve their graded question or write anything they could hand in. Use a similar one.'] : situation.graded === 'unknown' && ['unstick', 'assignment'].includes(situation.intent) ? ['Solve a question that may be for marks. Use a similar one.'] : []),
+      ...situation.noticed.filter((n) => !(n === 'just_answer' && situation.graded !== 'no')).map((n) => SITUATIONS[n].never),
+    ],
   }
 }
 
@@ -222,9 +264,12 @@ export type Path = { path: string[]; leftOut: { idea: string; why: string }[]; m
  */
 export function planPath(ideas: readonly Idea[], attempts: readonly Attempt[], now: string, minutes?: number): Path {
   const byId = new Map(ideas.map((i) => [i.id, i]))
-  const level = new Map(ideas.map((i) => [i.id, stateOf(attempts.filter((a) => a.idea === i.id), now).level]))
-  const done = (id: string) => level.get(id) === 'practised' || level.get(id) === 'proven'
-  const cost = (id: string) => WAYS[byId.get(id)!.kind].minutes * (level.get(id) === 'learning' ? 0.6 : 1)
+  const level = new Map(ideas.map((i) => [i.id, stateOf(attempts.filter((a) => a.idea === i.id), now)]))
+  const state = (id: string) => level.get(id)!
+  const known = (id: string) => state(id).level === 'practised' || state(id).level === 'proven'
+  // Something shown weeks ago and due again needs a short check, not a place on the "done" list.
+  const done = (id: string) => known(id) && !state(id).isDue
+  const cost = (id: string) => WAYS[byId.get(id)!.kind].minutes * (known(id) ? 0.3 : state(id).level === 'learning' ? 0.6 : 1)
 
   const withBasics = (id: string, seen = new Set<string>()): string[] => {
     if (seen.has(id) || done(id) || !byId.has(id)) return []

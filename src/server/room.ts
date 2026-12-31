@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { checkSteps, Lesson, type Purpose, type Source, type Step } from '../shared/lesson.ts'
 import type { Page, ReadFile } from '../shared/material.ts'
 import { guessable, score, type Mark } from '../shared/score.ts'
-import { decide, INTENTS, nextIdea, planPath, type Intent, type Move, type MoveKind, type Situation } from './brain.ts'
+import { decide, INTENTS, minutesLeft, nextIdea, planPath, waiting, type Intent, type Move, type MoveKind, type Situation } from './brain.ts'
 import { plain } from '../shared/words.ts'
 import { digest, fold, type Digest } from './digest.ts'
 import { checkQuote, IdeaInput, keyOf, mergeIdeas, type Idea } from './ideas.ts'
@@ -12,12 +12,18 @@ import { falseConfidence, patterns, stateOf, type Attempt, type IdeaState } from
 import { repair } from './guide.ts'
 import type { Kind as IdeaKind, SituationName } from './teaching.ts'
 
-export type Profile = { goal?: string; deadline?: string; language?: string; level?: Situation['level']; likes?: string; access?: string[] }
-type Student = { seen: string; profile: Profile; recent: Situation['recent']; current?: string }
+export type Profile = { goal?: string; language?: string; level?: Situation['level']; likes?: string; access?: string[] }
+/** Time runs per course: `until` is when this sitting ends, `deadline` is the test. */
+type Times = Record<string, { until?: string; deadline?: string }>
+type Student = { seen: string; profile: Profile; recent: (Situation['recent'][number] & { at: string; after?: string })[]; current?: string; times?: Times }
+/** Moves older than this belong to another sitting. */
+const SITTING = 6 * 3_600_000
 export type SavedLesson = Lesson & {
   course?: string
   ideas: { id: string; name: string }[]
   cue?: Cue
+  /** The student has heard how this quiz went. */
+  debriefed?: boolean
   /** Answers in the student's own words, waiting for the teacher. */
   waiting: { question: string; answer: string; confidence?: 1 | 2 | 3; hints: number; helped: boolean }[]
   at: string
@@ -42,7 +48,7 @@ const CODE = /^profx(-[2-9a-hjkmnp-tv-z]{5}){4}$/
 /** The store never sees the code itself, so a leaked database does not open anyone's progress. */
 const ownerOf = (code: string) => createHash('sha256').update(code).digest('hex').slice(0, 40)
 
-const LIMIT = { files: 80, ideas: 400, lessons: 400, lesson: 600_000, attempts: 5000, notes: 500, bytes: 60_000_000, imageBytes: 400_000 }
+const LIMIT = { files: 80, ideas: 400, lessons: 400, lesson: 600_000, steps: 60, attempts: 5000, attemptsPerLesson: 300, notes: 500, bytes: 60_000_000, imageBytes: 400_000 }
 export const SHARED = '*'
 
 /** A visual says what kind of thing is being taught, when the teacher did not. */
@@ -61,6 +67,8 @@ export class Room {
   readonly owner: string
   readonly code: string | undefined
   readonly now: () => string
+  /** A room lives for one request, and answers are needed several times in it. */
+  #attempts: Promise<Attempt[]> | undefined
   private constructor(store: Store, owner: string, code: string | undefined, now: () => string) {
     this.store = store
     this.owner = owner
@@ -135,10 +143,11 @@ export class Room {
   /** Old lessons make room for new ones. What the student showed in them is kept. */
   private async keepLesson(lesson: SavedLesson): Promise<void> {
     if (JSON.stringify(lesson).length > LIMIT.lesson) throw new Problem('That lesson is too big. Send fewer or shorter steps.')
-    const all = await this.lessons()
-    for (const old of all.slice(0, Math.max(0, all.length - LIMIT.lessons + 1))) {
-      await this.store.remove(this.owner, 'lesson', old.id)
-      await this.store.remove(SHARED, 'link', old.id)
+    const all = await this.store.ids(this.owner, 'lesson')
+    while (all.length && (all.length >= LIMIT.lessons || (await this.store.size(this.owner)) + LIMIT.lesson > LIMIT.bytes)) {
+      const old = all.shift()!
+      await this.store.remove(this.owner, 'lesson', old)
+      await this.store.remove(SHARED, 'link', old)
     }
     await this.store.put(this.owner, 'lesson', lesson.id, lesson, 'new')
     await this.link(lesson.id)
@@ -227,7 +236,7 @@ export class Room {
     return (course ? all.filter((i) => i.courses.includes(course)) : all).sort((a, b) => b.importance.score - a.importance.score)
   }
   attempts(): Promise<Attempt[]> {
-    return this.values<Attempt>('attempt')
+    return (this.#attempts ??= this.values<Attempt>('attempt'))
   }
 
   async saveIdeas(incoming: IdeaInput[], course: string): Promise<{ ideas: Idea[]; notes: string[] }> {
@@ -254,40 +263,77 @@ export class Room {
 
   // -------------------------------------------------------------- the next move
 
-  async next(ask: { intent: Intent; noticed?: SituationName[]; graded?: Situation['graded']; minutes?: number; topic?: string; idea?: string; course?: string; hasMaterial?: boolean; justAnswered?: boolean; lesson?: string; kind?: IdeaKind; repeat?: boolean }): Promise<Move> {
-    const [student, ideas, attempts, files] = await Promise.all([this.student(), this.ideas(ask.course), this.attempts(), this.files()])
+  async next(ask: { intent: Intent; noticed?: SituationName[]; graded?: Situation['graded']; minutes?: number; deadline?: string; topic?: string; idea?: string; course?: string; hasMaterial?: boolean; justAnswered?: boolean; lesson?: string; kind?: IdeaKind; repeat?: boolean }): Promise<Move> {
+    const said = ask.lesson ? (await this.lesson(ask.lesson)).lesson : undefined
+    const course = ask.course ?? said?.course
+    const [student, ideas, attempts, files] = await Promise.all([this.remember(ask, course), this.ideas(ask.course), this.attempts(), this.files()])
+    const recent = student.recent.filter((m) => Date.parse(m.at) > Date.parse(this.now()) - SITTING)
+    const parked = waiting({ ideas, recent })
     const wanted = ask.idea ?? ask.topic
     const key = wanted ? keyOf(wanted) : ''
     const asked = key ? ideas.find((i) => i.id === key || [i.name, ...i.also].some((n) => keyOf(n) === key)) : undefined
     // With a lesson in hand, the answers in it say what comes next, unless the student moved on to something else.
-    const said = ask.lesson ? (await this.lesson(ask.lesson)).lesson : undefined
-    const answers = said && ['teach', 'unstick', 'resume', 'catchup', 'quiz', 'exam', 'unclear'].includes(ask.intent) && !ask.noticed?.includes('changed_topic') && (!asked || said.ideas.some((i) => i.id === asked.id))
+    // Asking for a quiz means a new one, unless a quiz is what is open.
+    const testing = ask.intent === 'quiz' || ask.intent === 'exam'
+    const isTest = !!said && !said.debriefed && ['quiz', 'exam'].includes(said.purpose)
+    const given = said && (!testing || isTest) && ['teach', 'unstick', 'assignment', 'resume', 'catchup', 'quiz', 'exam', 'unclear'].includes(ask.intent) && !ask.noticed?.includes('changed_topic') && (!asked || said.ideas.some((i) => i.id === asked.id))
       ? [...new Map(attempts.filter((a) => a.lesson === said.id).map((a) => [a.question, a])).values()] : []
-    const worst = [...answers].sort((a, b) => cost(b) - cost(a))[0]
+    // A parked idea stays parked, or the next step would bring it straight back.
+    const answers = given.filter((a) => !parked.has(a.idea) && (!asked || a.idea === asked.id))
+    const worst = [...given].sort((a, b) => cost(b) - cost(a))[0]
+    // The basic that is being fixed comes before what rests on it.
+    const fixing = recent.findLast((m) => m.kind === 'fix_basic')?.idea
     // An idea is still open when the last answer on it was wrong, even if another idea went well afterwards.
-    const open = answers.filter((a) => a.result !== 'right' && answers.findLast((b) => b.idea === a.idea) === a).sort((a, b) => cost(b) - cost(a))[0]
-    const quizzed = said && ['quiz', 'exam'].includes(said.purpose) && answers.length ? { right: answers.filter((a) => a.result === 'right').length, of: answers.length, ...(worst && cost(worst) && { fix: describe(said, worst) }) } : undefined
+    const open = answers.filter((a) => a.result !== 'right' && answers.findLast((b) => b.idea === a.idea) === a).sort((a, b) => Number(b.idea === fixing) - Number(a.idea === fixing) || cost(b) - cost(a) || b.at.localeCompare(a.at))[0]
+    const questions = said?.steps.flatMap((s) => (s.question ? [s.question.id!] : [])) ?? []
+    const isWaiting = (q: string) => !!said?.waiting.some((w) => w.question === q)
+    const finished = questions.every((q) => isWaiting(q) || given.some((a) => a.question === q))
+    const quizzed = said && isTest && given.length && finished
+      ? { right: given.filter((a) => a.result === 'right').length, of: questions.length, waiting: questions.some(isWaiting), ...(worst && cost(worst) && { fix: describe(said, worst) }) } : undefined
     const answered = (quizzed && worst && cost(worst) ? worst : open) ?? answers.at(-1)
-    const focus = (answered && ideas.find((i) => i.id === answered.idea)) ?? asked
+    // Naming the parked idea again by habit, with the same lesson in hand, is not a request to go back to it.
+    const back = said && asked && parked.has(asked.id) ? undefined : asked
+    const focus = (answered && ideas.find((i) => i.id === answered.idea)) ?? back
     // A topic that is not on the map yet is new, however full the map is. For a whole course the topic only describes the request.
     const whole = !!ask.course && ['catchup', 'exam', 'map', 'resume', 'cheatsheet'].includes(ask.intent)
-    const about = wanted && !whole && !focus && keyOf(wanted) !== keyOf(ask.course ?? '') && !files.some((f) => keyOf(f.course) === key || keyOf(f.name.replace(/\.[^.]+$/, '')) === key) ? [] : ideas
+    const about = wanted && !whole && !asked && !focus && keyOf(wanted) !== keyOf(ask.course ?? '') && !files.some((f) => keyOf(f.course) === key || keyOf(f.name.replace(/\.[^.]+$/, '')) === key) ? [] : ideas
     const noticed = [...new Set([...(ask.noticed ?? []), ...((student.profile.access ?? []) as SituationName[])])]
     const move = decide({
       now: this.now(), intent: ask.intent, noticed, graded: ask.graded ?? 'unknown', hasMaterial: !!ask.hasMaterial || files.length > 0,
-      ideas: about, attempts, recent: student.recent, level: student.profile.level ?? (attempts.length ? 'some' : 'beginner'), justAnswered: !!ask.justAnswered || (!!answered && focus?.id === answered.idea), ...(quizzed && { quizzed }),
-      ...(ask.minutes !== undefined && { minutes: ask.minutes }), ...(student.profile.deadline && { deadline: student.profile.deadline }),
+      ideas: about, attempts, recent, level: student.profile.level ?? (attempts.length ? 'some' : 'beginner'), justAnswered: !!ask.justAnswered || (!!answered && focus?.id === answered.idea), ...(quizzed && { quizzed }), quizOpen: testing && isTest && !finished,
+      ...this.time(student, course),
       ...(focus && { focus }), ...(ask.topic && { topic: ask.topic }), ...(ask.kind && { kind: ask.kind }),
     })
-    if (!ask.repeat) await this.change<Student>('student', this.owner, (s) => ({ ...s, recent: [...s.recent, { kind: move.kind as MoveKind, ...(move.idea && { idea: move.idea }) }].slice(-12) }))
+    // The screen and the chat both ask after an answer. The same move for the same answer is one move.
+    const after = `${attempts.length}:${attempts.at(-1)?.id ?? ''}`
+    const before = recent.at(-1)
+    if (!ask.repeat && !(attempts.length && before?.kind === move.kind && before.idea === move.idea && before.after === after)) await this.change<Student>('student', this.owner, (s) => ({ ...s, recent: [...s.recent, { at: this.now(), after, kind: move.kind as MoveKind, ...(move.idea && { idea: move.idea }) }].slice(-12) }))
+    if (move.kind === 'debrief' && said && !quizzed?.waiting) await this.change<SavedLesson>('lesson', said.id, (l) => ({ ...l, debriefed: true }))
     return move
   }
 
-  async plan(course?: string, minutes?: number) {
-    const [ideas, attempts] = await Promise.all([this.ideas(course), this.attempts()])
-    const plan = planPath(ideas, attempts, this.now(), minutes)
+  /** Keeps what they said about time and access, so it still holds at the next answer. */
+  async remember(ask: { minutes?: number; deadline?: string; noticed?: SituationName[] }, course = ''): Promise<Student> {
+    const access = (ask.noticed ?? []).filter((n) => n === 'cannot_see' || n === 'second_language')
+    if (ask.minutes === undefined && !ask.deadline && !access.length) return this.student()
+    const time = { ...(ask.minutes !== undefined && { until: new Date(Date.parse(this.now()) + ask.minutes * 60_000).toISOString() }), ...(ask.deadline && { deadline: ask.deadline }) }
+    return this.change<Student>('student', this.owner, (s) => ({
+      ...s, times: { ...s.times, [course]: { ...s.times?.[course], ...time } },
+      ...(access.length && { profile: { ...s.profile, access: [...new Set([...(s.profile.access ?? []), ...access])] } }),
+    }))
+  }
+  private time(student: Student, course = ''): { minutes?: number; deadline?: string } {
+    const t = student.times?.[course] ?? student.times?.['']
+    const left = t?.until ? (Date.parse(t.until) - Date.parse(this.now())) / 60_000 : 0
+    return { ...(left > 0 && { minutes: left }), ...(t?.deadline && { deadline: t.deadline }) }
+  }
+
+  async plan(course?: string) {
+    const [ideas, attempts, student] = await Promise.all([this.ideas(course), this.attempts(), this.student()])
+    const have = minutesLeft({ ...this.time(student, course), now: this.now() })
+    const plan = planPath(ideas, attempts, this.now(), Number.isFinite(have) ? have : undefined)
     const name = (id: string) => ideas.find((i) => i.id === id)?.name ?? id
-    return { path: plan.path.map(name), leftOut: plan.leftOut.map((l) => ({ idea: name(l.idea), why: l.why })), minutes: plan.minutes }
+    return { path: plan.path.map(name), leftOut: plan.leftOut.map((l) => ({ idea: name(l.idea), why: l.why })), minutes: plan.minutes, ...(Number.isFinite(have) && { have: Math.round(have) }) }
   }
 
   // -------------------------------------------------------------- lessons
@@ -408,6 +454,11 @@ export class Room {
       if (one.steps[0]) swaps.set(swap.step, { ...one.steps[0], id: swap.step })
     }
     if (change.cue?.step && !lesson.steps.some((s) => s.id === change.cue!.step)) problems.push(`cue.step "${change.cue.step}" is not in this lesson. Steps: ${lesson.steps.map((s) => s.id).join(', ')}`)
+    const room = Math.max(0, LIMIT.steps - lesson.steps.length)
+    if (added.steps.length > room) {
+      problems.push(`A lesson holds ${LIMIT.steps} steps, so the last ${added.steps.length - room} were not added. Open a new lesson for them.`)
+      added.steps.length = room
+    }
     const useful = added.steps.length || swaps.size || change.cue || change.complete !== undefined
     if (!useful) throw new Problem(`Nothing was changed.\n- ${problems.join('\n- ') || 'send add, replace or cue'}`)
     await this.addMissing(added.ideas, lesson.course ?? 'General', lesson.title)
@@ -417,9 +468,19 @@ export class Room {
       steps.splice(at || steps.length, 0, ...added.steps)
       const ideas = [...l.ideas, ...added.ideas.filter((i) => !l.ideas.some((x) => x.id === i.id))]
       const asked = new Set(steps.flatMap((s) => [s.question?.id, s.rescue?.question?.id]))
-      return { ...l, steps: steps.slice(0, 60), ideas, waiting: l.waiting.filter((w) => asked.has(w.question)), complete: change.complete ?? l.complete, ...(change.cue && { cue: { ...change.cue, id: newId(8) } }) }
+      return { ...l, steps: steps.slice(0, LIMIT.steps), ideas, waiting: l.waiting.filter((w) => asked.has(w.question)), complete: change.complete ?? l.complete, ...(change.cue && { cue: { ...change.cue, id: newId(8) } }) }
     })
     return { lesson: updated, problems, notes, done: [added.steps.length && `${added.steps.length} step${added.steps.length === 1 ? '' : 's'} added`, swaps.size && `${[...swaps.keys()].join(', ')} replaced`, change.cue && 'cue sent'].filter(Boolean).join(', ') }
+  }
+
+  /** Removes the marks for questions whose answer key was wrong. The student should not carry the teacher's mistake. */
+  async voidAnswers(lessonId: string, stepIds: string[]): Promise<number> {
+    const { lesson } = await this.lesson(lessonId)
+    const questions = new Set(lesson.steps.filter((s) => stepIds.includes(s.id!)).flatMap((s) => [s.question?.id, s.rescue?.question?.id]))
+    const wrong = (await this.attempts()).filter((a) => a.lesson === lessonId && questions.has(a.question))
+    for (const a of wrong) await this.store.remove(this.owner, 'attempt', a.id)
+    this.#attempts = undefined
+    return wrong.length
   }
 
   private question(lesson: SavedLesson, id: string) {
@@ -449,10 +510,13 @@ export class Room {
 
   /** The id comes from the screen, so sending the same answer twice after a lost reply counts once. */
   private async record(attempt: Omit<Attempt, 'at'>, again = false): Promise<boolean> {
+    const all = await this.attempts()
+    // Whoever holds a lesson id can answer in it, and must not be able to push out everything else.
+    if (all.filter((a) => a.lesson === attempt.lesson && a.id !== attempt.id).length >= LIMIT.attemptsPerLesson) throw new Problem('This lesson has too many answers. Open a new one.')
     try {
       await this.store.put(this.owner, 'attempt', attempt.id, { ...attempt, at: this.now() }, again ? 'any' : 'new')
-      const all = await this.store.list(this.owner, 'attempt')
-      for (const old of all.slice(0, Math.max(0, all.length - LIMIT.attempts))) await this.store.remove(this.owner, 'attempt', old.id)
+      this.#attempts = undefined
+      for (const old of all.slice(0, Math.max(0, all.length + 1 - LIMIT.attempts))) await this.store.remove(this.owner, 'attempt', old.id)
       return true
     } catch (error) {
       if (!(error instanceof Conflict)) throw error

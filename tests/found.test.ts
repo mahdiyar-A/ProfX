@@ -202,3 +202,47 @@ describe('goals', () => {
     expect(steps[0]!.visual).toMatchObject({ goal })
   })
 })
+
+describe('limits that protect a student', () => {
+  it('says so when a lesson is full, instead of dropping steps quietly', async () => {
+    const room = await Room.open(sqliteStore(':memory:'), undefined)
+    const { lesson } = await teach(room)
+    const add = Array.from({ length: 20 }, () => ({ kind: 'explain', say: 'x' }))
+    for (let i = 0; i < 2; i++) await room.changeLesson(lesson.id, { add })
+    const full = await room.changeLesson(lesson.id, { add })
+    expect(full.lesson.steps).toHaveLength(60)
+    expect(full.done).toBe('19 steps added')
+    expect(full.problems.join()).toContain('last 1 were not added')
+  })
+  it('does not let one shared lesson push out other answers', async () => {
+    const room = await Room.open(sqliteStore(':memory:'), undefined)
+    const { lesson } = await teach(room)
+    const q = lesson.steps[0]!.question!.id!
+    for (let i = 0; i < 300; i++) await room.answer(lesson.id, attempt(`attempt-${i}`, q, 1))
+    await expect(room.answer(lesson.id, attempt('attempt-x', q, 1))).rejects.toThrow('too many answers')
+  })
+  it('keeps someone who told us their goal and removes an empty visit', async () => {
+    const store = sqliteStore(':memory:')
+    const threeDaysAgo = () => new Date(Date.now() - 3 * 86_400_000).toISOString()
+    const known = await Room.open(store, undefined, threeDaysAgo)
+    await known.learnAbout({ goal: 'pass the final' })
+    const empty = await Room.open(store, undefined, threeDaysAgo)
+    const back = await Room.open(store, undefined, threeDaysAgo)
+    await Room.open(store, back.code)
+    expect(await store.expire('2020-01-01')).toBe(1)
+    await expect(Room.open(store, empty.code)).rejects.toThrow('No saved progress')
+    await Room.open(store, known.code)
+    await Room.open(store, back.code)
+  })
+  it('does not take 0.3% for 30%', () => {
+    const q = { answer: { type: 'number' as const, value: '30', unit: '%', tolerance: 0.01, traps: [] } }
+    expect(score(q, '0.3%').result).toBe('wrong')
+    expect(score(q, '30%').result).toBe('right')
+  })
+  it('sees many messages behind any amount of blank space', async () => {
+    const server = await startHttp({ store: sqliteStore(':memory:'), screens: { lesson: '', files: '' } }, { port: 0, host: '127.0.0.1' })
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: `${' '.repeat(500)}[]` })
+    expect(res.status).toBe(400)
+    server.close()
+  })
+})

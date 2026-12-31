@@ -117,7 +117,9 @@ describe('over a real connection', () => {
     const lesson = (await call('get_lesson', { lesson: lessonIn(page.text) })).data.lesson
     expect(lesson.steps[0].sources[0]).toMatchObject({ page: 1, match: 'exact' })
     expect((await call('get_page', { lesson: lesson.id, file: 'Lecture 1.pdf', page: 1 })).data.lines).toHaveLength(2)
-    await call('delete_everything', { upload, sure: true })
+    expect((await call('delete_everything', { upload, sure: true })).error).toBe(true)
+    expect((await call('read_material', { student })).error).toBe(false)
+    await call('delete_everything', { student, sure: true })
     expect((await call('read_material', { student })).error).toBe(true)
   })
 

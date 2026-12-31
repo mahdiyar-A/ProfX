@@ -1,5 +1,5 @@
 /** Teacher's text: **bold**, `code` and $math$. Everything else stays plain, so nothing in a lesson can become markup. */
-import { Fragment, useMemo, type ReactNode } from 'react'
+import { createContext, Fragment, useContext, useMemo, type ReactNode } from 'react'
 import temml from 'temml'
 
 /** Money such as "$5 to $10" is not math: a formula never ends after a space or right before a digit. */
@@ -29,9 +29,12 @@ export function rich(text: string): ReactNode[] {
   })
 }
 
+/** The language of the lesson, so a screen reader uses the right voice. The buttons stay English. */
+export const Language = createContext<string | undefined>(undefined)
+
 /** Right-to-left languages set their own direction. */
 export function Text({ children, className, as: Tag = 'p' }: { children: string; className?: string; as?: 'p' | 'span' | 'h1' | 'h2' | 'li' }) {
-  return <Tag dir="auto" className={className}>{rich(children)}</Tag>
+  return <Tag dir="auto" lang={useContext(Language)} className={className}>{rich(children)}</Tag>
 }
 
 export function number(value: number, unit?: string): string {

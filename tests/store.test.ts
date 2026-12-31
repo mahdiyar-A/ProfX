@@ -42,7 +42,7 @@ describe.each(makers)('%s', (_, make) => {
   })
   it('removes people who have not been back', async () => {
     await store.put('old', 'student', 'old', { seen: '2026-01-01' }, 'new')
-    await store.put('here', 'student', 'here', { seen: '2026-12-01' }, 'new')
+    await store.put('here', 'student', 'here', { seen: '2026-12-01', profile: { goal: 'pass the final' } }, 'new')
     expect(await store.expire('2026-06-01')).toBe(1)
     expect(await store.get('here', 'student', 'here')).toBeDefined()
   })

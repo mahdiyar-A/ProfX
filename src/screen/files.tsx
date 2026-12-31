@@ -52,7 +52,8 @@ async function sendPictures(upload: string, saved: Saved, file: File, stopped: (
   }
 }
 
-function Files({ upload, course }: { upload: string; course: string }) {
+function Files({ upload, course, needsCode }: { upload: string; course: string; needsCode: boolean }) {
+  const [code, setCode] = useState('')
   const [rows, setRows] = useState<Row[]>([])
   const [busy, setBusy] = useState(false)
   const [over, setOver] = useState(false)
@@ -96,8 +97,15 @@ function Files({ upload, course }: { upload: string; course: string }) {
   }
   const forget = async () => {
     deleted.current = true
-    try { await call('delete_everything', { upload, sure: true }); setRows([]); setTold('Everything ProfX saved about you is deleted.') } catch { setTold('That did not work. Try again in a moment.') }
-    setAsking(false)
+    try {
+      await call('delete_everything', { sure: true, ...(needsCode && { student: code.trim() }) })
+      setRows([])
+      setTold('Everything ProfX saved about you is deleted.')
+      setAsking(false)
+    } catch (error) {
+      deleted.current = false
+      setTold(error instanceof Error && error.message.length < 200 ? error.message : 'That did not work. Try again in a moment.')
+    }
   }
 
   return (
@@ -112,7 +120,7 @@ function Files({ upload, course }: { upload: string; course: string }) {
       {told && <p role="status">{told}</p>}
       <div className="foot">
         {asking
-          ? <div className="more-open"><p>Delete every file, lesson, note and result? This cannot be undone.</p><button className="soft" onClick={forget}>Delete everything</button><button className="quiet" onClick={() => setAsking(false)}>Keep it</button></div>
+          ? <div className="more-open"><p>Delete every file, lesson, note and result? This cannot be undone.</p>{needsCode && <label>Your student code, to be sure it is you <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="profx-" autoComplete="off" /></label>}<button className="soft" disabled={needsCode && !code.trim()} onClick={forget}>Delete everything</button><button className="quiet" onClick={() => setAsking(false)}>Keep it</button></div>
           : <button className="quiet" disabled={busy} onClick={() => setAsking(true)}>Delete my data</button>}
         {saved.length > 0 && !busy && !asking && <button className="main" onClick={start}>Start learning</button>}
       </div>
@@ -121,12 +129,12 @@ function Files({ upload, course }: { upload: string; course: string }) {
 }
 
 function Screen() {
-  const [open, setOpen] = useState<{ upload: string; course: string }>()
+  const [open, setOpen] = useState<{ upload: string; course: string; needsCode: boolean }>()
   const [text, setText] = useState('One moment.')
   useEffect(() => {
     connect((r) => {
       const upload = read(r, 'upload')
-      if (upload) setOpen({ upload, course: read(r, 'course') ?? 'General' })
+      if (upload) setOpen({ upload, course: read(r, 'course') ?? 'General', needsCode: read(r, 'code') === 'needed' })
       else setText('Your files are being read. Continue in the chat.')
     }).catch(() => setText('This screen could not connect to the chat. Attach your files to the chat instead.'))
     const t = setTimeout(() => setText('The file picker did not open. Attach your files to the chat instead.'), 45_000)

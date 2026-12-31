@@ -7,6 +7,8 @@ export type Doc<T> = { id: string; value: T; rev: number }
 export interface Store {
   get<T>(student: string, kind: Kind, id: string): Promise<Doc<T> | undefined>
   list<T>(student: string, kind: Kind): Promise<Doc<T>[]>
+  /** Only the ids, oldest first, without opening the records. */
+  ids(student: string, kind: Kind): Promise<string[]>
   /** `expect` is the revision that was read, 'new' for a record that must not exist yet, or 'any'. Throws Conflict. */
   put(student: string, kind: Kind, id: string, value: unknown, expect: number | 'new' | 'any'): Promise<number>
   remove(student: string, kind: Kind, id: string): Promise<void>
@@ -48,6 +50,9 @@ class SqlStore implements Store {
     const rows = (await this.#run('select id, value, rev from records where student = $1 and kind = $2 order by at, id', [student, kind])) as Row[]
     return rows.map((r) => ({ id: r.id, value: JSON.parse(r.value) as T, rev: Number(r.rev) }))
   }
+  async ids(student: string, kind: Kind) {
+    return (await this.#run('select id from records where student = $1 and kind = $2 order by at, id', [student, kind])).map((r) => String(r.id))
+  }
   async put(student: string, kind: Kind, id: string, value: unknown, expect: number | 'new' | 'any') {
     const text = JSON.stringify(value)
     const now = new Date().toISOString()
@@ -76,10 +81,14 @@ class SqlStore implements Store {
   async expire(before: string) {
     // Upload links open more than a lesson link does, so they only live for a day or two.
     await this.#run("delete from records where student = '*' and kind = 'link' and id like 'u-%' and at < $1", [new Date(Date.now() - 86_400_000).toISOString()])
-    // Someone who opened ProfX once and saved nothing leaves only an empty record behind.
-    await this.#run("delete from records where kind = 'student' and at < $1 and not exists (select 1 from records r where r.student = records.student and r.kind <> 'student')", [new Date(Date.now() - 2 * 86_400_000).toISOString()])
-    const old = await this.#run("select id, value from records where student <> '*' and kind = 'student'", [])
-    const gone = old.filter((r) => String((JSON.parse(String(r.value)) as { seen?: string }).seen ?? '') < before)
+    const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000).toISOString()
+    const all = await this.#run("select id, value, exists (select 1 from records r where r.student = s.student and r.kind <> 'student') as used from records s where student <> '*' and kind = 'student'", [])
+    const gone = all.filter((r) => {
+      const { seen = '', profile, times } = JSON.parse(String(r.value)) as { seen?: string; profile?: object; times?: object }
+      // Someone who opened ProfX once and told it nothing leaves only an empty record behind.
+      const empty = !r.used && !Object.keys({ ...profile, ...times }).length
+      return seen < (empty ? twoDaysAgo : before)
+    })
     for (const r of gone) await this.forget(String(r.id))
     return gone.length
   }

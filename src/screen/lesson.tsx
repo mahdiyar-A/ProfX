@@ -5,12 +5,12 @@ import type { Lesson, Source, Step } from '../shared/lesson.ts'
 import type { Result } from '../shared/score.ts'
 import { call, connect, insist, read, say, tell } from './host.ts'
 import { QuestionView, type Known, type Try } from './question.tsx'
-import { Text } from './text.tsx'
+import { Language, Text } from './text.tsx'
 import { VisualView } from './visuals/index.tsx'
 import './theme.css'
 
-type Open = Lesson & { ideas: { id: string; name: string }[]; cue?: { id: string; step?: string; frame?: number; set?: Record<string, number>; say?: string }; waiting: { question: string }[] }
-type Fetched = { rev: number; lesson?: Open; done?: { question: string; result: Result; helped: boolean }[] }
+type Open = Lesson & { ideas: { id: string; name: string }[]; cue?: { id: string; step?: string; frame?: number; set?: Record<string, number>; say?: string }; waiting: { question: string; answer?: string }[] }
+type Fetched = { rev: number; lesson?: Open; done?: { question: string; result: Result; helped: boolean; answer?: string }[] }
 type Answered = { mark: { result: Result }; level?: string; due?: string }
 
 /** Hebrew, Arabic, Persian and Urdu lessons are laid out from the right. */
@@ -68,18 +68,22 @@ function merge(old: Record<string, Known>, lesson: Open, done: NonNullable<Fetch
     if (out[question] && !out[question].waiting) continue
     const last = tries.at(-1)!
     const step = lesson.steps.find((s) => questionsOf(s).some((q) => q.id === question))
-    out[question] = { result: last.result, helped: tries.length > 1 || last.helped, over: last.result === 'right' || step?.kind !== 'try' || step.rescue?.question?.id === question || step.question?.answer.type === 'explain' }
+    const own = step?.question?.id === question && step.question.answer.type === 'explain'
+    out[question] = { given: own ? last.answer : parsed(last.answer), result: last.result, helped: tries.length > 1 || last.helped, over: last.result === 'right' || step?.kind !== 'try' || step.rescue?.question?.id === question || step.question?.answer.type === 'explain' }
   }
-  for (const w of lesson.waiting) out[w.question] = { ...(out[w.question]?.unsent && { unsent: true }), result: 'ungraded', helped: false, over: false, waiting: true }
+  for (const w of lesson.waiting) out[w.question] = { ...(out[w.question]?.unsent && { unsent: true }), result: 'ungraded', helped: false, over: false, waiting: true, given: w.answer }
   return out
 }
+/** A very long answer is saved shortened, and then it cannot be shown again. */
+const parsed = (s = '') => { try { return JSON.parse(s) as unknown } catch { return undefined } }
 
 function App({ id, big }: { id: string | undefined; big: boolean }) {
   const { lesson, known, setKnown, problem, expectNews } = useLesson(id)
   if (problem) return <Message text={`${problem} Ask your teacher in the chat to show the lesson again.`} />
   if (!lesson) return <Message text="Your lesson is on its way." wait />
   if (lesson.purpose === 'sheet' || (lesson.steps.length > 1 && lesson.steps.every((s) => s.kind === 'recap'))) return <Sheet lesson={lesson} big={big} />
-  return <Walk key={lesson.id} lesson={lesson} known={known} setKnown={setKnown} expectNews={expectNews} big={big} />
+  const code = /^[a-z]{2,3}(-[a-z0-9]+)*$/i.exec(lesson.language ?? '')?.[0]
+  return <Language value={code}><Walk key={lesson.id} lesson={lesson} known={known} setKnown={setKnown} expectNews={expectNews} big={big} /></Language>
 }
 
 function Message({ text, wait = false }: { text: string; wait?: boolean }) {
@@ -125,7 +129,7 @@ function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; know
   const save = (t: Try, step: Step) => {
     const own = questionsOf(step).find((q) => q.id === t.question)?.answer.type === 'explain'
     const over = !own && (t.result === 'right' || step.kind !== 'try' || t.question === step.rescue?.question?.id)
-    setKnown((k) => ({ ...k, [t.question]: { result: t.result, helped: t.helped || t.hints > 0, over, ...(own && { waiting: true }) } }))
+    setKnown((k) => ({ ...k, [t.question]: { result: t.result, helped: t.helped || t.hints > 0, over, given: t.response, ...(own && { waiting: true }) } }))
     const { result, ...sent } = t
     setUnsaved((n) => n + 1)
     insist(() => call<Answered>('answer', { lesson: lesson.id, ...sent })).then(() => setUnsaved((n) => n - 1), () => undefined)

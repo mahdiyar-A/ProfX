@@ -78,7 +78,7 @@ export function startHttp(setup: Setup, options: { port: number; publicUrl?: str
       const body = req.method === 'GET' || req.method === 'HEAD' ? Buffer.alloc(0) : await bodyOf(req)
       if (!body) return void res.writeHead(413, { connection: 'close' }).end()
       // Many messages in one request would slip past the limit above.
-      if (body.subarray(0, 100).toString().trimStart().startsWith('[')) return void res.writeHead(400, { 'content-type': 'text/plain' }).end('Send one message per request.')
+      if (body.toString().trimStart().startsWith('[')) return void res.writeHead(400, { 'content-type': 'text/plain' }).end('Send one message per request.')
       const request = new Request('http://localhost/mcp', { method: req.method ?? 'POST', headers, signal: stop.signal, ...(body.length && { body: new Uint8Array(body) }) })
       await send(res, await handler.fetch(request))
     } catch (error) {

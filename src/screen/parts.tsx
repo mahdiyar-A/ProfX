@@ -1,6 +1,7 @@
 /** Small pieces shared by the visuals. */
 import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react'
 import type { Guess } from '../shared/lesson.ts'
+import { tell } from './host.ts'
 import { number, rich, Text } from './text.tsx'
 
 /** What the teacher asked the visual to do from the chat. */
@@ -43,7 +44,7 @@ export const niceStep = (rough: number) => {
 export function useGoal(met: boolean, onDone: () => void): boolean {
   const [reached, setReached] = useState(false)
   useEffect(() => {
-    if (met && !reached) { setReached(true); onDone() }
+    if (met && !reached) { setReached(true); onDone(); tell('On the ProfX screen the student reached the goal of the visual by moving it.') }
   }, [met, reached, onDone])
   return reached
 }
@@ -89,7 +90,7 @@ export function useFrames<F extends Frame>(frames: F[], cue: Cue | undefined, on
         {!(waiting === 0) && <Text>{frame.say}</Text>}
       </div>
       {guess ? (
-        <GuessPanel guess={guess} onPick={(i) => { setPicked((p) => ({ ...p, [waiting!]: i })); go(waiting!) }} />
+        <GuessPanel guess={guess} onPick={(i) => { tell(`On the ProfX screen the student predicted "${guess.options[i]}", which is ${i === guess.right ? 'right' : `wrong. It is "${guess.options[guess.right]}"`}. The question was: ${guess.ask}`); setPicked((p) => ({ ...p, [waiting!]: i })); go(waiting!) }} />
       ) : null}
       {frames.length > 1 && (
         <div className="stepper">

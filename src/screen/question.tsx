@@ -8,7 +8,7 @@ import { rich, Text } from './text.tsx'
 export type Confidence = 1 | 2 | 3
 export type Try = { attempt: string; question: string; response: unknown; confidence?: Confidence; hints: number; helped: boolean; result: Result }
 /** What is known about a question, from this visit or an earlier one. */
-export type Known = { result: Result; helped: boolean; over: boolean; waiting?: boolean; unsent?: boolean }
+export type Known = { result: Result; helped: boolean; over: boolean; waiting?: boolean; unsent?: boolean; /** What they answered last. */ given?: unknown }
 
 const SURE: [Confidence, string][] = [[1, 'Guessing'], [2, 'Fairly sure'], [3, 'Certain']]
 const TITLE = { right: 'Right.', partly: 'Partly right.', wrong: 'Not yet.', ungraded: '' }
@@ -30,7 +30,7 @@ type Props = {
 const drafts = new Map<string, unknown>()
 
 export function QuestionView({ q, kind, known, exam, helped, onTry, onOver, onStuck }: Props) {
-  const [value, setDraft] = useState<unknown>(() => (known ? undefined : drafts.get(q.id!)))
+  const [value, setDraft] = useState<unknown>(() => (known?.over || known?.waiting ? known.given : drafts.get(q.id!)))
   const setValue = (v: unknown) => { drafts.set(q.id!, v); setDraft(v) }
   const [hints, setHints] = useState(0)
   const [tries, setTries] = useState<Try[]>([])

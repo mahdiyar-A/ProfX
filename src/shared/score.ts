@@ -82,7 +82,7 @@ export function score(question: Pick<Question, 'answer'>, response: unknown): Ma
       if (!Number.isFinite(given)) return { result: 'ungraded', say: 'Type a number, for example 0.75 or 3/4.' }
       const right = formula(a.value).at({})
       // "25%" is right whether the key was written as 25 or as 0.25.
-      const asPercent = typeof response === 'string' && response.trim().endsWith('%') && Math.abs(right) > 1 && near(given * 100, right, a.tolerance)
+      const asPercent = !/^(%|percent)$/i.test(a.unit?.trim() ?? '') && typeof response === 'string' && response.trim().endsWith('%') && Math.abs(right) > 1 && near(given * 100, right, a.tolerance)
       if (near(given, right, a.tolerance) || asPercent) return { result: 'right' }
       const trap = a.traps.find((t) => near(given, formula(t.value).at({}), a.tolerance))
       return trap ? { result: 'wrong', mistake: trap.mistake, say: trap.say } : { result: 'wrong' }

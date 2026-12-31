@@ -102,6 +102,15 @@ test('an answer that is not sent yet survives a look at another step', async ({ 
   await expect(app.getByRole('textbox')).toHaveValue('12')
 })
 
+test('a finished question still shows what the student answered', async ({ page }) => {
+  const app = await open(page, 'full')
+  await app.getByText('Send more').click()
+  await button(app, 'Check').click()
+  await page.goto(`/?again=${await page.evaluate(() => (window as any).result.structuredContent.lesson as string)}`)
+  await button(app, /^Step 1/).click()
+  await expect(app.getByRole('radio', { name: /Send more/ })).toBeChecked()
+})
+
 test('leaving and coming back does not turn a second try into a first one', async ({ page }) => {
   const app = await open(page, 'full')
   await button(app, 'Step 4, not done').click()
@@ -197,6 +206,20 @@ test('files are read on the screen and reach the teacher', async ({ page }) => {
   await app.locator('input[type=file]').first().setInputFiles([{ name: 'week1.md', mimeType: 'text/markdown', buffer: Buffer.from('# Congestion\nTCP halves its window after a loss.') }, { name: 'movie.mp4', mimeType: 'video/mp4', buffer: Buffer.from('xx') }])
   await expect(app.getByText('week1.md')).toBeVisible()
   await expect.poll(() => ask(page, 'read_material', { course: 'Networks', file: 'week1.md' }), { timeout: 10_000 }).toMatch(/halves its window/)
+})
+
+test('only the student code deletes everything', async ({ page }) => {
+  const app = await open(page, 'files')
+  await button(app, 'Delete my data').click()
+  await expect(button(app, 'Delete everything')).toBeDisabled()
+  await app.getByLabel(/student code/).fill('profx-22222-22222-22222-22222')
+  await button(app, 'Delete everything').click()
+  await expect(app.getByRole('status')).toContainText('No saved progress')
+  const code = await page.evaluate(() => (window as any).student as string)
+  await app.getByLabel(/student code/).fill(code)
+  await button(app, 'Delete everything').click()
+  await expect(app.getByRole('status')).toContainText('is deleted')
+  expect(await ask(page, 'next_step', { intent: 'resume' })).toContain('No saved progress')
 })
 
 for (const name of [...Object.keys(LESSONS), 'files']) {

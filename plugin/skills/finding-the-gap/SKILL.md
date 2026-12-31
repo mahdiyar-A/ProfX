@@ -18,7 +18,7 @@ Otherwise:
 4. **Fix only that.** Two or three minutes. Say "this is the piece from earlier that makes the rest work".
 5. **Go back** to the exact line where they were stuck and let them do it.
 
-A slip and a belief are different. A slip: they fix it when you point at the line. A belief: they defend it. For a belief, let them predict something with it and see it fail, then give the better idea.
+A slip and a belief are different. A slip: they fix it when you point at the line. A belief: they defend it. For a belief, give the reason in a line and show one case where it fails, then ask a new question that would catch it again.
 
 If two basics are missing, do the lower one first. If five are missing, say kindly that starting a little earlier will be faster, and show the shortest path.
 

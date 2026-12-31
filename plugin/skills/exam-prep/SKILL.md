@@ -26,7 +26,7 @@ Pass `minutes`. ProfX picks by importance, by what rests on it and by what they 
 - **Weeks:** a few ideas a day, old ones coming back.
 - **Days:** important and weak first, practice from day one.
 - **Hours:** the few ideas that carry most, one worked example and one solo question each.
-- **The night before:** nothing new. Easy wins, a cheat sheet of their own mistakes, then sleep. Keep it calm.
+- **The night before:** nothing new, unless they have nothing yet: then the two or three ideas that carry most. Easy wins, a cheat sheet of their own mistakes, then sleep. Keep it calm.
 
 Practice beats rereading. If they only want to reread, let them answer one question first.
 
