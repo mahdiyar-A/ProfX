@@ -111,6 +111,24 @@ test('a finished question still shows what the student answered', async ({ page 
   await expect(app.getByRole('radio', { name: /Send more/ })).toBeChecked()
 })
 
+test('coming back opens a question that was skipped, not the end', async ({ page }) => {
+  const app = await open(page, 'full')
+  await app.getByText('Send more').click()
+  await button(app, 'Check').click()
+  await button(app, 'Step 5, not done').click()
+  await app.getByRole('textbox').fill('32')
+  await button(app, 'Certain').click()
+  await expect(app.locator('.verdict')).toContainText('Right.')
+  await page.goto(`/?again=${await page.evaluate(() => (window as any).result.structuredContent.lesson as string)}`)
+  await expect(app.getByText('4 of 6')).toBeVisible()
+})
+
+test('a slider in a right-to-left lesson runs the same way as its graph', async ({ page }) => {
+  const app = await open(page, 'persianplot')
+  await expect(app.locator('main')).toHaveAttribute('dir', 'rtl')
+  expect(await app.getByRole('slider').evaluate((e) => getComputedStyle(e).direction)).toBe('ltr')
+})
+
 test('leaving and coming back does not turn a second try into a first one', async ({ page }) => {
   const app = await open(page, 'full')
   await button(app, 'Step 4, not done').click()

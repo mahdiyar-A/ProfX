@@ -28,7 +28,7 @@ export function Slider(p: { label: string; unit?: string | undefined; min: numbe
     <div className="slider">
       <label htmlFor={id}>{p.label}</label>
       <output htmlFor={id}>{number(p.value, p.unit)}</output>
-      <input id={id} type="range" min={p.min} max={p.max} step={step} value={p.value} aria-valuetext={number(p.value, p.unit)}
+      <input id={id} type="range" dir="ltr" min={p.min} max={p.max} step={step} value={p.value} aria-valuetext={number(p.value, p.unit)}
         style={{ '--at': `${((p.value - p.min) / (p.max - p.min)) * 100}%` } as React.CSSProperties}
         onPointerDown={p.onStart} onKeyDown={(e) => !e.repeat && p.onStart()} onChange={(e) => p.onChange(e.target.valueAsNumber)} />
     </div>

@@ -111,7 +111,7 @@ function Sheet({ lesson, big }: { lesson: Open; big: boolean }) {
 function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; known: Record<string, Known>; setKnown: React.Dispatch<React.SetStateAction<Record<string, Known>>>; expectNews: () => void; big: boolean }) {
   const steps = lesson.steps
   // Coming back opens the first question that is still open.
-  const [here, setHere] = useState(() => { const last = steps.findLastIndex((s) => !!s.question && !!known[s.question.id!]); return last < 0 ? steps[0]?.id : steps[last + 1]?.id })
+  const [here, setHere] = useState(() => { const last = steps.findLastIndex((s) => !!s.question && !!known[s.question.id!]); const open = steps.findIndex((s) => !!s.question && !known[s.question.id!]); return last < 0 ? steps[0]?.id : steps[open >= 0 && open < last ? open : last + 1]?.id })
   // Kept by id, so a step the teacher adds earlier does not push the student off the one they are on.
   const found = steps.findIndex((s) => s.id === here)
   const at = found < 0 ? steps.length : found
