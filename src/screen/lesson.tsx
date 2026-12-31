@@ -1,0 +1,308 @@
+/** The lesson screen. Fetches the lesson, walks through it one step at a time and reports every answer. */
+import { StrictMode, useCallback, useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import type { Lesson, Source, Step } from '../shared/lesson.ts'
+import type { Result } from '../shared/score.ts'
+import { call, connect, insist, read, say, tell } from './host.ts'
+import { QuestionView, type Known, type Try } from './question.tsx'
+import { Text } from './text.tsx'
+import { VisualView } from './visuals/index.tsx'
+import './theme.css'
+
+type Open = Lesson & { ideas: { id: string; name: string }[]; cue?: { id: string; step?: string; frame?: number; set?: Record<string, number>; say?: string }; waiting: { question: string }[] }
+type Fetched = { rev: number; lesson?: Open; done?: { question: string; result: Result; helped: boolean }[] }
+type Answered = { mark: { result: Result }; level?: string; due?: string }
+
+/** Hebrew, Arabic, Persian and Urdu lessons are laid out from the right. */
+const direction = (l: Lesson) => (/[\u0590-\u08ff]/.test(l.title + (l.steps[0]?.say ?? '')) ? 'rtl' : 'ltr')
+
+const questionsOf = (s: Step) => [s.question, s.rescue?.question].filter((q) => q !== undefined)
+
+/** Asks for the lesson now, soon again while something is expected, and rarely after that. Stops when nobody is looking. */
+function useLesson(id: string | undefined) {
+  const [lesson, setLesson] = useState<Open>()
+  const [known, setKnown] = useState<Record<string, Known>>({})
+  const [problem, setProblem] = useState<string>()
+  const rev = useRef<number>(undefined)
+  const busyUntil = useRef(0)
+  const lastTouch = useRef(Date.now())
+  const expectNews = useCallback(() => { busyUntil.current = Date.now() + 90_000; lastTouch.current = Date.now() }, [])
+
+  useEffect(() => {
+    if (!id) return
+    let timer = 0
+    let stopped = false
+    let pending = true
+    const touch = () => { lastTouch.current = Date.now() }
+    const look = async () => {
+      try {
+        const r = await call<Fetched>('get_lesson', { lesson: id, ...(rev.current !== undefined && { have: rev.current }) })
+        if (stopped) return
+        setProblem(undefined)
+        rev.current = r.rev
+        if (r.lesson) {
+          pending = !r.lesson.complete || r.lesson.waiting.length > 0
+          setLesson(r.lesson)
+          setKnown((old) => merge(old, r.lesson!, r.done ?? []))
+        }
+      } catch (error) {
+        if (!stopped && rev.current === undefined) setProblem(error instanceof Error ? error.message : 'The lesson could not be opened.')
+      }
+      if (!stopped) timer = window.setTimeout(next, pending || Date.now() < busyUntil.current ? 2000 : 10_000)
+    }
+    const next = () => { if (document.hidden || Date.now() - lastTouch.current > 600_000) timer = window.setTimeout(next, 5000); else void look() }
+    void look()
+    for (const e of ['pointerdown', 'keydown'] as const) window.addEventListener(e, touch, { passive: true })
+    return () => { stopped = true; clearTimeout(timer); for (const e of ['pointerdown', 'keydown'] as const) window.removeEventListener(e, touch) }
+  }, [id])
+  return { lesson, known, setKnown, problem, expectNews }
+}
+
+/** Joins the saved answers with what this screen already knows. Several tries at one question count as one that needed help. */
+function merge(old: Record<string, Known>, lesson: Open, done: NonNullable<Fetched['done']>): Record<string, Known> {
+  const out = { ...old }
+  const saved = Map.groupBy(done, (d) => d.question)
+  for (const [question, tries] of saved) {
+    if (out[question] && !out[question].waiting) continue
+    const last = tries.at(-1)!
+    const step = lesson.steps.find((s) => questionsOf(s).some((q) => q.id === question))
+    out[question] = { result: last.result, helped: tries.length > 1 || last.helped, over: last.result === 'right' || step?.kind !== 'try' }
+  }
+  for (const w of lesson.waiting) out[w.question] = { result: 'ungraded', helped: false, over: false, waiting: true }
+  return out
+}
+
+function App({ id, big }: { id: string | undefined; big: boolean }) {
+  const { lesson, known, setKnown, problem, expectNews } = useLesson(id)
+  if (problem) return <Message text={`${problem} Ask your teacher in the chat to show the lesson again.`} />
+  if (!lesson) return <Message text="Your lesson is on its way." wait />
+  if (lesson.purpose === 'sheet' || (lesson.steps.length > 1 && lesson.steps.every((s) => s.kind === 'recap'))) return <Sheet lesson={lesson} big={big} />
+  return <Walk key={lesson.id} lesson={lesson} known={known} setKnown={setKnown} expectNews={expectNews} big={big} />
+}
+
+function Message({ text, wait = false }: { text: string; wait?: boolean }) {
+  return <main className="message" aria-busy={wait}><p>{text}</p></main>
+}
+
+/** Things to keep, all on one page. */
+function Sheet({ lesson, big }: { lesson: Open; big: boolean }) {
+  return (
+    <main className="sheet" dir={direction(lesson)}>
+      <h1>{lesson.title}</h1>
+      {lesson.steps.map((s) => (
+        <section key={s.id}>
+          {s.title && <Text as="h2">{s.title}</Text>}
+          <Text className="say">{s.say}</Text>
+          <Lines step={s} all onDone={() => undefined} />
+          {s.visual && <VisualView visual={s.visual} onDone={() => undefined} lesson={lesson.id} big={big} saved={false} />}
+          <Sources list={s.sources} lesson={lesson.id} />
+        </section>
+      ))}
+    </main>
+  )
+}
+
+function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; known: Record<string, Known>; setKnown: React.Dispatch<React.SetStateAction<Record<string, Known>>>; expectNews: () => void; big: boolean }) {
+  const steps = lesson.steps
+  // Coming back opens the first question that is still open.
+  const [at, setAt] = useState(() => { const answered = steps.map((s) => !!s.question && !!known[s.question.id!]); return answered.some(Boolean) ? Math.min(steps.length, answered.lastIndexOf(true) + 1) : 0 })
+  const [seen, setSeen] = useState<Set<string>>(new Set())
+  const [unsaved, setUnsaved] = useState(0)
+  const top = useRef<HTMLDivElement>(null)
+  const moved = useRef(false)
+  const cue = lesson.cue
+  useEffect(() => { const i = cue?.step ? steps.findIndex((s) => s.id === cue.step) : -1; if (i >= 0) setAt(i) }, [cue?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (moved.current) top.current?.focus({ preventScroll: false }) }, [at])
+  const go = (i: number) => { moved.current = true; setAt(i) }
+
+  const save = (t: Try, step: Step) => {
+    const own = questionsOf(step).find((q) => q.id === t.question)?.answer.type === 'explain'
+    const over = !own && (t.result === 'right' || step.kind !== 'try')
+    setKnown((k) => ({ ...k, [t.question]: { result: t.result, helped: t.helped || t.hints > 0, over, ...(own && { waiting: true }) } }))
+    const { result, ...sent } = t
+    setUnsaved((n) => n + 1)
+    insist(() => call<Answered>('answer', { lesson: lesson.id, ...sent })).then(() => setUnsaved((n) => n - 1), () => undefined)
+    if (own) {
+      void say(`I answered "${lesson.title}" in my own words: ${String(t.response)}\n\n(ProfX lesson ${lesson.id}, question ${t.question})`)
+      expectNews()
+    } else if (lesson.purpose !== 'exam') tell(`ProfX lesson ${lesson.id}: the student got question ${t.question} ${result}${t.confidence === 3 ? ', and was certain' : ''}.`)
+  }
+
+  const step = steps[at]
+  const single = steps.length === 1 && !steps[0]!.question
+  return (
+    <main className={`lesson ${lesson.purpose}`} dir={direction(lesson)}>
+      <div ref={top} tabIndex={-1} className="top">
+        {at === 0 && !single && <header><h1>{lesson.title}</h1>{lesson.why && <Text className="why">{lesson.why}</Text>}</header>}
+        {cue?.say && (!cue.step || cue.step === step?.id) && <Text className="cue">{cue.say}</Text>}
+      </div>
+      {step
+        ? <StepView key={step.id} step={step} lesson={lesson} known={known} big={big} cue={cue && (!cue.step || cue.step === step.id) ? cue : undefined} onTry={(t) => save(t, step)} expectNews={expectNews}
+            onContinue={single ? undefined : () => { setSeen((s) => new Set(s).add(step.id!)); go(at + 1) }} />
+        : lesson.complete ? <End lesson={lesson} known={known} expectNews={expectNews} /> : <Message text="The next part is on its way." wait />}
+      {steps.length > 1 && <Progress steps={steps} at={at} known={known} seen={seen} exam={lesson.purpose === 'exam'} onGo={go} />}
+      {unsaved > 0 && <Unsaved count={unsaved} />}
+    </main>
+  )
+}
+
+function Unsaved({ count }: { count: number }) {
+  const [late, setLate] = useState(false)
+  useEffect(() => { const t = setTimeout(() => setLate(true), 6000); return () => clearTimeout(t) }, [count])
+  return late ? <p className="quiet-text" role="status">Your last answer is not saved yet. You can keep going.</p> : null
+}
+
+function StepView({ step, lesson, known, big, cue, onTry, onContinue, expectNews }: { step: Step; lesson: Open; known: Record<string, Known>; big: boolean; cue: Open['cue']; onTry: (t: Try) => void; onContinue: (() => void) | undefined; expectNews: () => void }) {
+  const [looked, setLooked] = useState(!step.visual)
+  const [read, setRead] = useState(!step.lines.length)
+  const [rescued, setRescued] = useState(false)
+  const done = useCallback(() => setLooked(true), [])
+  const q = step.question
+  const k = q && known[q.id!]
+  const exam = lesson.purpose === 'exam'
+  const settled = !q || !!k?.over || !!k?.waiting || (exam && !!k)
+  const rescue = rescued ? step.rescue : undefined
+  const main = settled && looked && read
+  const wide = step.visual && q && !['compare', 'timeline', 'map', 'page'].includes(step.visual.type)
+
+  return (
+    <article className={wide ? 'step wide' : 'step'}>
+      {step.from !== 'teacher' && <p className="speaker">{step.from === 'classmate' ? 'A classmate says' : 'The assistant adds'}</p>}
+      {step.title && <Text as="h2">{step.title}</Text>}
+      <Text className="say">{step.say}</Text>
+      <Lines step={step} all={false} onDone={() => setRead(true)} />
+      {step.visual && <VisualView visual={step.visual} cue={cue} onDone={done} lesson={lesson.id} big={big} saved={lesson.purpose === 'show' && step.visual.type === 'map' && step.visual.ideas.some((i) => i.state)} />}
+      {rescue && (
+        <section className="rescue">
+          <Text className="say">{rescue.say}</Text>
+          {rescue.visual && <VisualView visual={rescue.visual} onDone={() => undefined} lesson={lesson.id} big={big} saved={false} />}
+          {rescue.question && <QuestionView q={rescue.question} kind="predict" known={known[rescue.question.id!]} exam={false} helped onTry={onTry} />}
+          <p className="back-to">Now the first question again.</p>
+        </section>
+      )}
+      {q && <QuestionView q={q} kind={step.kind} known={k} exam={exam} helped={rescued} onTry={onTry} onStuck={step.rescue && !rescued ? () => setRescued(true) : undefined} />}
+      <Sources list={[...step.sources, ...(settled ? (q?.sources ?? []) : [])]} lesson={lesson.id} />
+      <div className="foot">
+        {!exam && step.visual?.type !== 'map' && <More step={step} lesson={lesson} expectNews={expectNews} />}
+        {onContinue && settled && <button className={main ? 'main' : 'soft'} onClick={onContinue}>Continue</button>}
+      </div>
+    </article>
+  )
+}
+
+/** A worked example opens one line at a time, so each line gets a thought. */
+function Lines({ step, all, onDone }: { step: Step; all: boolean; onDone: () => void }) {
+  const [open, setOpen] = useState(1)
+  if (!step.lines.length) return null
+  const shown = all ? step.lines.length : open
+  return (
+    <div className="worked">
+      <ol aria-live="polite">{step.lines.slice(0, shown).map((l, i) => <li key={i}><Text className="line">{l.text}</Text>{l.why && <Text className="line-why">{l.why}</Text>}</li>)}</ol>
+      {shown < step.lines.length && <button className="soft" onClick={() => { setOpen(open + 1); if (open + 1 === step.lines.length) onDone() }}>Next line</button>}
+    </div>
+  )
+}
+
+const MATCH = { exact: '', close: ' (wording slightly different)', relayed: ' (as read in the chat)' }
+function Sources({ list, lesson }: { list: Source[]; lesson: string }) {
+  const [open, setOpen] = useState<number>()
+  if (!list.length) return null
+  const s = open === undefined ? undefined : list[open]
+  return (
+    <div className="sources">
+      {list.map((x, i) => <button key={i} className="quiet" aria-expanded={open === i} onClick={() => setOpen(open === i ? undefined : i)}>{x.file}, page {x.page}{MATCH[x.match ?? 'exact']}</button>)}
+      {s && <VisualView key={open} visual={{ type: 'page', file: s.file, page: s.page, marks: [s.text] }} onDone={() => undefined} lesson={lesson} big={false} saved={false} />}
+    </div>
+  )
+}
+
+/** Ways to steer the teacher without typing a prompt. */
+function More({ step, lesson, expectNews }: { step: Step; lesson: Open; expectNews: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [ask, setAsk] = useState('')
+  const [told, setTold] = useState<string>()
+  const send = async (words: string) => {
+    const message = `${words}\n\n(ProfX lesson ${lesson.id}, step ${step.id}: "${(step.question?.ask ?? step.say).slice(0, 120)}")`
+    setTold((await say(message)) ? 'Asked. The answer comes in the chat, or right here.' : `Say this in the chat: ${words}`)
+    setOpen(false)
+    setAsk('')
+    expectNews()
+  }
+  const keep = async () => {
+    setOpen(false)
+    try {
+      await call('keep_note', { lesson: lesson.id, text: [step.say, step.question?.because].filter(Boolean).join(' ').slice(0, 1000), ...(step.idea && { idea: step.idea }) })
+      setTold('Saved in your notes.')
+    } catch { setTold('That could not be saved. Try again in a moment.') }
+  }
+  return (
+    <div className="more">
+      <button className="quiet" aria-expanded={open} onClick={() => { setOpen(!open); setTold(undefined) }}>Not clear?</button>
+      {told && <p className="quiet-text" role="status">{told}</p>}
+      {open && (
+        <div className="more-open">
+          <button className="soft" onClick={() => send('Explain this step more simply.')}>Simpler</button>
+          <button className="soft" onClick={() => send('Show me another example of this.')}>Another example</button>
+          <button className="soft" onClick={keep}>Save to notes</button>
+          <form onSubmit={(e) => { e.preventDefault(); if (ask.trim()) void send(ask.trim()) }}>
+            <input dir="auto" value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask about this step" aria-label="Ask about this step" maxLength={500} />
+            <button className="soft" disabled={!ask.trim()}>Ask</button>
+          </form>
+        </div>
+      )}
+    </div>
+  )
+}
+
+type Mark = 'open' | 'alone' | 'helped' | 'missed' | 'seen' | 'saved'
+const MARK = { open: 'not done', alone: 'right on your own', helped: 'right with help', missed: 'to look at again', seen: 'read', saved: 'answered' }
+function markOf(s: Step, known: Record<string, Known>, seen: Set<string>, exam: boolean): Mark {
+  const k = s.question && known[s.question.id!]
+  if (!s.question) return seen.has(s.id!) ? 'seen' : 'open'
+  if (!k) return 'open'
+  if (exam || k.waiting) return 'saved'
+  return k.result === 'right' ? (k.helped ? 'helped' : 'alone') : k.result === 'partly' ? 'helped' : 'missed'
+}
+
+function Progress({ steps, at, known, seen, exam, onGo }: { steps: Step[]; at: number; known: Record<string, Known>; seen: Set<string>; exam: boolean; onGo: (i: number) => void }) {
+  return (
+    <nav className="progress" aria-label="Steps">
+      <span className="count">{at < steps.length ? `${at + 1} of ${steps.length}` : 'Finished'}</span>
+      <ol>{steps.map((s, i) => { const m = markOf(s, known, seen, exam); return <li key={s.id}><button className={`mark ${m}`} aria-current={i === at ? 'step' : undefined} aria-label={`Step ${i + 1}, ${MARK[m]}`} title={MARK[m]} onClick={() => onGo(i)} /></li> })}</ol>
+    </nav>
+  )
+}
+
+/** Says plainly what was shown and what was not, and hands over to the teacher. */
+function End({ lesson, known, expectNews }: { lesson: Open; known: Record<string, Known>; expectNews: () => void }) {
+  const [copy, setCopy] = useState<string>()
+  const asked = lesson.steps.filter((s) => s.question)
+  const of = (...m: Mark[]) => asked.filter((s) => m.includes(markOf(s, known, new Set(), false)))
+  const [alone, again, sent] = [of('alone'), of('helped', 'missed', 'open'), of('saved')]
+  const next = async () => {
+    const words = `I finished "${lesson.title}". What should I do next?`
+    if (!(await say(`${words}\n\n(ProfX lesson ${lesson.id})`))) setCopy(words)
+    expectNews()
+  }
+  const part = (title: string, list: Step[]) => list.length > 0 && <section><h2>{title}</h2><ul>{list.map((s) => <Text key={s.id} as="li">{s.question!.ask.replaceAll('___', '…')}</Text>)}</ul></section>
+  return (
+    <article className="end" aria-live="polite">
+      <h1>{asked.length ? `${alone.length} of ${asked.length} on your own` : 'That is the whole lesson'}</h1>
+      {lesson.purpose === 'exam' && <ol className="review">{asked.map((s) => { const k = known[s.question!.id!]; return <li key={s.id}><Text>{s.question!.ask}</Text><p className="quiet-text">{k ? { right: 'Right', partly: 'Partly right', wrong: 'Wrong', ungraded: 'With your teacher' }[k.result] : 'Not answered'}</p>{k?.result !== 'right' && <Text className="truth-line">{s.question!.because}</Text>}</li> })}</ol>}
+      {lesson.purpose !== 'exam' && <>{part('You can do this alone', alone)}{part('Comes back soon', again)}{part('With your teacher', sent)}</>}
+      {copy ? <p className="copy">Say this in the chat: {copy}</p> : <div className="foot"><span /><button className="main" onClick={next}>What next?</button></div>}
+    </article>
+  )
+}
+
+const root = createRoot(document.getElementById('root')!)
+let id: string | undefined
+let big = false
+const draw = () => root.render(<StrictMode><App id={id} big={big} /></StrictMode>)
+draw()
+connect(
+  (r) => { const found = read(r, 'lesson'); if (found) { id = found; draw() } else if (r.isError) root.render(<Message text="Nothing to show yet. Your teacher answers in the chat." />) },
+  (c) => { if (c.displayMode) { big = c.displayMode === 'fullscreen'; draw() } },
+).catch(() => root.render(<Message text="This screen could not connect to the chat. The lesson continues in the chat." />))
+// Some phones never pass the lesson on. Say so instead of waiting for ever.
+setTimeout(() => { if (!id) root.render(<Message text="The lesson did not arrive. Ask in the chat: show my lesson again." />) }, 45_000)

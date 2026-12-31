@@ -1,7 +1,7 @@
-import { Unzip, UnzipInflate, UnzipPassThrough, unzipSync } from 'fflate'
+import { unzipSync } from 'fflate'
 import type { Box, FileKind, Line, Page, ReadFile, Warning } from './material.ts'
 
-export const LIMITS = { bytes: 40_000_000, unzipped: 200_000_000, pages: 600, charsPerPage: 20_000 }
+export const LIMITS = { bytes: 150_000_000, unzipped: 60_000_000, pages: 600, charsPerPage: 20_000 }
 
 export type PdfLib = { getDocument(options: object): { promise: Promise<any>; destroy(): Promise<void> } }
 
@@ -221,91 +221,17 @@ function paragraphs(tokens: XmlToken[], start: number, end: number, tag: string)
   return output
 }
 
+/** Opens only the parts that hold text. Pictures and video in a slide deck are never unpacked, so they do not count toward the limit. */
 function zipEntries(bytes: Uint8Array, wanted: (name: string) => boolean): Record<string, Uint8Array> {
-  checkDeclaredZipSize(bytes)
-  let declared = 0
-  let actual = 0
-  let failure: Error | undefined
-  const entries: Record<string, Uint8Array> = Object.create(null) as Record<string, Uint8Array>
-  const archive = new Unzip((file) => {
-    if (failure) return
-    if (file.originalSize === undefined || file.originalSize < 0 || !Number.isFinite(file.originalSize)) {
-      failure = new Error('unreadable')
-      return
-    }
-    declared += file.originalSize
-    if (declared > LIMITS.unzipped) {
-      failure = new TooLargeError('too_large')
-      return
-    }
-    if (!wanted(file.name)) return
-    let size = 0
-    const chunks: Uint8Array[] = []
-    file.ondata = (error, data, final) => {
-      if (error) {
-        failure = new Error('unreadable')
-        file.terminate()
-        return
-      }
-      if (failure) return
-      size += data.byteLength
-      actual += data.byteLength
-      if (size > LIMITS.unzipped || actual > LIMITS.unzipped) {
-        failure = new TooLargeError('too_large')
-        file.terminate()
-        return
-      }
-      chunks.push(data)
-      if (final) {
-        const output = new Uint8Array(size)
-        let offset = 0
-        for (const chunk of chunks) {
-          output.set(chunk, offset)
-          offset += chunk.byteLength
-        }
-        entries[file.name] = output
-      }
-    }
-    file.start()
-  })
-  archive.register(UnzipInflate)
-  archive.register(UnzipPassThrough)
-  archive.push(bytes, true)
-  if (failure) throw failure
-  return entries
-}
-
-function readU16(bytes: Uint8Array, offset: number): number {
-  return (bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8)
-}
-
-function readU32(bytes: Uint8Array, offset: number): number {
-  return ((bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8) |
-    ((bytes[offset + 2] ?? 0) << 16) | ((bytes[offset + 3] ?? 0) << 24)) >>> 0
-}
-
-function checkDeclaredZipSize(bytes: Uint8Array): void {
-  const searchStart = Math.max(0, bytes.length - 65_557)
-  let endRecord = -1
-  for (let i = bytes.length - 22; i >= searchStart; i -= 1) {
-    if (readU32(bytes, i) === 0x06054b50 && i + 22 + readU16(bytes, i + 20) === bytes.length) {
-      endRecord = i
-      break
-    }
-  }
-  if (endRecord < 0) throw new Error('unreadable')
-  const entryCount = readU16(bytes, endRecord + 10)
-  let cursor = readU32(bytes, endRecord + 16)
-  if (entryCount === 0xffff || cursor === 0xffffffff) throw new TooLargeError('too_large')
   let total = 0
-  for (let entry = 0; entry < entryCount; entry += 1) {
-    if (cursor + 46 > bytes.length || readU32(bytes, cursor) !== 0x02014b50) throw new Error('unreadable')
-    const size = readU32(bytes, cursor + 24)
-    if (size === 0xffffffff) throw new TooLargeError('too_large')
-    total += size
-    if (total > LIMITS.unzipped) throw new TooLargeError('too_large')
-    cursor += 46 + readU16(bytes, cursor + 28) + readU16(bytes, cursor + 30) + readU16(bytes, cursor + 32)
-  }
+  return unzipSync(bytes, {
+    filter: (file) => {
+      if (!wanted(file.name)) return false
+      total += file.originalSize
+      if (total > LIMITS.unzipped) throw new TooLargeError('too_large')
+      return true
+    }
+  })
 }
 
 function normalizePackagePath(path: string): string {

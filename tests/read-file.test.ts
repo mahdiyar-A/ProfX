@@ -65,12 +65,6 @@ function pdfFixture(pageCount = 1): Uint8Array {
   return bytes(source)
 }
 
-function setUint32(data: Uint8Array, offset: number, value: number): void {
-  data[offset] = value & 0xff
-  data[offset + 1] = (value >>> 8) & 0xff
-  data[offset + 2] = (value >>> 16) & 0xff
-  data[offset + 3] = (value >>> 24) & 0xff
-}
 
 describe('readFile input handling and content detection', () => {
   it('returns warnings for empty, oversized and invalid input', async () => {
@@ -315,30 +309,15 @@ describe('Office zip documents', () => {
     expect(result.pages[1]?.text).toContain('One | Two')
   })
 
-  it('rejects declared zip bombs and damaged archives', async () => {
-    const archive = zip({ 'word/document.xml': '<w:document/>' })
-    const marker = [0x50, 0x4b, 0x01, 0x02]
-    let central = -1
-    let local = -1
-    const localMarker = [0x50, 0x4b, 0x03, 0x04]
-    for (let i = 0; i <= archive.length - 30; i += 1) {
-      if (localMarker.every((value, offset) => archive[i + offset] === value)) {
-        local = i
-        break
-      }
-    }
-    for (let i = 0; i <= archive.length - 46; i += 1) {
-      if (marker.every((value, offset) => archive[i + offset] === value)) {
-        central = i
-        break
-      }
-    }
-    expect(central).toBeGreaterThanOrEqual(0)
-    expect(local).toBeGreaterThanOrEqual(0)
-    setUint32(archive, local + 22, LIMITS.unzipped + 1)
-    setUint32(archive, central + 24, LIMITS.unzipped + 1)
-    expect(await readFile('bomb.docx', archive)).toMatchObject({ warnings: ['too_large'], pages: [] })
-    expect(await readFile('broken.docx', Uint8Array.from([0x50, 0x4b, 0x03, 0x04])))
-      .toMatchObject({ warnings: ['unreadable'], pages: [] })
+  it('rejects zip bombs and damaged archives', async () => {
+    const bomb = zip({ 'word/document.xml': 'a'.repeat(LIMITS.unzipped + 1) })
+    expect(bomb.length).toBeLessThan(1_000_000)
+    expect(await readFile('bomb.docx', bomb)).toMatchObject({ warnings: ['too_large'], pages: [] })
+    expect(await readFile('broken.docx', Uint8Array.from([0x50, 0x4b, 0x03, 0x04]))).toMatchObject({ warnings: ['unreadable'], pages: [] })
+  })
+
+  it('does not count pictures it never opens', async () => {
+    const deck = zip({ 'word/document.xml': '<w:document><w:body><w:p><w:r><w:t>Words</w:t></w:r></w:p></w:body></w:document>', 'word/media/video.bin': 'a'.repeat(LIMITS.unzipped + 1) })
+    expect((await readFile('big.docx', deck)).pages[0]?.text).toBe('Words')
   })
 })

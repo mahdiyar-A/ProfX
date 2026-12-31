@@ -141,7 +141,7 @@ function outline(pages: Page[], limit: number): { page: number; title: string }[
 
 /** Chapter 2 before chapter 10, syllabus first, past exams last. */
 export function readingOrder(files: { name: string; role: Role }[]): string[] {
-  const place = (role: Role) => (role === 'syllabus' ? 0 : role === 'past exam' ? 3 : role === 'assignment' ? 2 : 1)
+  const place = (role: Role) => (role === 'syllabus' ? 0 : role === 'past exam' ? 4 : role === 'assignment' ? 3 : role === 'code' || role === 'unknown' ? 2 : 1)
   return [...files]
     .sort((a, b) => place(a.role) - place(b.role) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
     .map((f) => f.name)

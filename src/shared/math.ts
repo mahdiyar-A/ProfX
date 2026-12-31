@@ -71,6 +71,16 @@ function tokenize(source: string): Token[] {
       i += 2
       continue
     }
+    if (pair === '&&' || pair === '||') {
+      tokens.push({ kind: 'operator', value: pair === '&&' ? 'and' : 'or', position: i })
+      i += 2
+      continue
+    }
+    if (char === '!') {
+      tokens.push({ kind: 'operator', value: 'not', position: i })
+      i += 1
+      continue
+    }
     if ('+-*/%^()<> ,'.includes(char)) {
       tokens.push({ kind: 'operator', value: char, position: i })
       i += 1

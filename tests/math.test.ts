@@ -22,6 +22,11 @@ describe('formula', () => {
     expect(formula('2 < 1').at({})).toBe(0)
   })
 
+  it('reads the symbols programmers use for and, or, not', () => {
+    const at = (f: string) => formula(f).at({ a: 1, b: 0 })
+    expect([at('a == 1 && b == 0'), at('a == 0 || b == 0'), at('!(a == 1)'), at('a != b')]).toEqual([1, 1, 0, 1])
+  })
+
   it('evaluates only the selected if, and, or branches', () => {
     expect(formula('if(1, 8, missing)').at({})).toBe(8)
     expect(formula('0 and missing').at({})).toBe(0)

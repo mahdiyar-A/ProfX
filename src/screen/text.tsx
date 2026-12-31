@@ -1,0 +1,43 @@
+/** Teacher's text: **bold**, `code` and $math$. Everything else stays plain, so nothing in a lesson can become markup. */
+import { Fragment, useMemo, type ReactNode } from 'react'
+import temml from 'temml'
+
+/** Money such as "$5 to $10" is not math: a formula never ends after a space or right before a digit. */
+const PARTS = /(\$\$[^$]+\$\$|\$(?=\S)[^$\n]*?[^\s$\\]\$(?!\d)|\*\*[^*\n]+\*\*|`[^`\n]+`)/
+
+export function Formula({ tex, block = false }: { tex: string; block?: boolean }) {
+  const html = useMemo(() => {
+    try {
+      return temml.renderToString(tex, { displayMode: block, throwOnError: true, trust: false, maxExpand: 200, maxSize: [20, 20] })
+    } catch {
+      return undefined
+    }
+  }, [tex, block])
+  return html ? <span className={block ? 'formula' : undefined} dangerouslySetInnerHTML={{ __html: html }} /> : <code>{tex}</code>
+}
+
+export function rich(text: string): ReactNode[] {
+  return text.split(PARTS).map((part, i) => {
+    if (i % 2 === 0) return <Fragment key={i}>{part}</Fragment>
+    if (part.startsWith('$$')) return <Formula key={i} tex={part.slice(2, -2)} block />
+    if (part.startsWith('$')) return <Formula key={i} tex={part.slice(1, -1)} />
+    if (part.startsWith('**')) return <strong key={i}>{rich(part.slice(2, -2))}</strong>
+    return <code key={i}>{part.slice(1, -1)}</code>
+  })
+}
+
+/** Right-to-left languages set their own direction. */
+export function Text({ children, className, as: Tag = 'p' }: { children: string; className?: string; as?: 'p' | 'span' | 'h1' | 'h2' | 'li' }) {
+  return <Tag dir="auto" className={className}>{rich(children)}</Tag>
+}
+
+export function number(value: number, unit?: string): string {
+  if (!Number.isFinite(value)) return 'not defined'
+  const size = Math.abs(value)
+  const text = size !== 0 && (size >= 1e7 || size < 1e-3)
+    ? value.toExponential(2).replace(/e\+?(-?)(\d+)/, ' × 10^$1$2').replace(/\^(-?\d+)/, (_, n: string) => [...n].map((d) => '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'['-0123456789'.indexOf(d)]).join(''))
+    : value.toLocaleString('en', { maximumFractionDigits: size >= 100 ? 0 : size >= 10 ? 1 : size >= 1 ? 2 : 3 })
+  const sign = text.replace(/^-/, '−')
+  if (!unit) return sign
+  return /^[$€£¥]$/.test(unit) ? sign.replace(/^(−?)/, `$1${unit}`) : `${sign}${/^[%°]/.test(unit) ? '' : ' '}${unit}`
+}

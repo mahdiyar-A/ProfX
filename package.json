@@ -8,6 +8,16 @@
   "engines": {
     "node": ">=22.13"
   },
+  "scripts": {
+    "build": "npm run build:lesson && npm run build:files && npm run build:server",
+    "build:lesson": "vite build --mode lesson",
+    "build:files": "vite build --mode files",
+    "build:server": "esbuild src/server/main.ts --bundle --platform=node --format=esm --target=node22 --external:pg-native --outfile=dist/profx.js --banner:js=\"import{createRequire}from'node:module';const require=createRequire(import.meta.url);\"",
+    "start": "node dist/profx.js",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "test:ui": "playwright test"
+  },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.5",
     "@modelcontextprotocol/ext-apps": "^2.2.0",
@@ -21,6 +31,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@electric-sql/pglite": "^0.6.4",
     "@modelcontextprotocol/client": "^2.6.0",
     "@playwright/test": "^1.66.1",
@@ -29,6 +40,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.18",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
