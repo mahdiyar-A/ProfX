@@ -90,6 +90,7 @@ describe('after an answer', () => {
   ]
   it.each(cases)('%s', (_, attempts, more, kind) => expect(decide(answered(attempts, more)).kind).toBe(kind))
 
+  it('believes "ok" once it has been shown', () => expect(decide(answered([tried('tcp', 'right'), tried('tcp', 'right')], { noticed: ['says_ok'] })).kind).toBe('new_context'))
   it('finishes when everything is shown', () => {
     const all = ['tcp', 'ip'].flatMap((i) => [tried(i, 'right'), tried(i, 'right', { newContext: true })])
     expect(decide(answered(all)).kind).toBe('wrap_up')

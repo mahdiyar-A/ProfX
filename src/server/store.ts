@@ -7,8 +7,8 @@ export type Doc<T> = { id: string; value: T; rev: number }
 export interface Store {
   get<T>(student: string, kind: Kind, id: string): Promise<Doc<T> | undefined>
   list<T>(student: string, kind: Kind): Promise<Doc<T>[]>
-  /** Only the ids, oldest first, without opening the records. */
-  ids(student: string, kind: Kind): Promise<string[]>
+  /** Ids and sizes, oldest first, without opening the records. */
+  sizes(student: string, kind: Kind): Promise<{ id: string; bytes: number }[]>
   /** `expect` is the revision that was read, 'new' for a record that must not exist yet, or 'any'. Throws Conflict. */
   put(student: string, kind: Kind, id: string, value: unknown, expect: number | 'new' | 'any'): Promise<number>
   remove(student: string, kind: Kind, id: string): Promise<void>
@@ -50,8 +50,8 @@ class SqlStore implements Store {
     const rows = (await this.#run('select id, value, rev from records where student = $1 and kind = $2 order by at, id', [student, kind])) as Row[]
     return rows.map((r) => ({ id: r.id, value: JSON.parse(r.value) as T, rev: Number(r.rev) }))
   }
-  async ids(student: string, kind: Kind) {
-    return (await this.#run('select id from records where student = $1 and kind = $2 order by at, id', [student, kind])).map((r) => String(r.id))
+  async sizes(student: string, kind: Kind) {
+    return (await this.#run('select id, length(value) as bytes from records where student = $1 and kind = $2 order by at, id', [student, kind])).map((r) => ({ id: String(r.id), bytes: Number(r.bytes) }))
   }
   async put(student: string, kind: Kind, id: string, value: unknown, expect: number | 'new' | 'any') {
     const text = JSON.stringify(value)

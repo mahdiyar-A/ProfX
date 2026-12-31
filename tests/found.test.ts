@@ -204,6 +204,11 @@ describe('goals', () => {
 })
 
 describe('limits that protect a student', () => {
+  it('keeps two scans apart when neither has any text', async () => {
+    const room = await Room.open(sqliteStore(':memory:'), undefined)
+    for (const name of ['a.pdf', 'b.pdf']) await room.saveFile(file(name, ''), 'C', false)
+    expect(await room.files()).toHaveLength(2)
+  })
   it('says so when a lesson is full, instead of dropping steps quietly', async () => {
     const room = await Room.open(sqliteStore(':memory:'), undefined)
     const { lesson } = await teach(room)

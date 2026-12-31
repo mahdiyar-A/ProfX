@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { checkSteps, Lesson, type Purpose, type Source, type Step } from '../shared/lesson.ts'
 import type { Page, ReadFile } from '../shared/material.ts'
 import { guessable, score, type Mark } from '../shared/score.ts'
-import { decide, INTENTS, minutesLeft, nextIdea, planPath, waiting, type Intent, type Move, type MoveKind, type Situation } from './brain.ts'
+import { decide, INTENTS, minutesLeft, nextIdea, planPath, rescue, waiting, type Intent, type Move, type MoveKind, type Situation } from './brain.ts'
 import { plain } from '../shared/words.ts'
 import { digest, fold, type Digest } from './digest.ts'
 import { checkQuote, IdeaInput, keyOf, mergeIdeas, type Idea } from './ideas.ts'
@@ -24,6 +24,8 @@ export type SavedLesson = Lesson & {
   cue?: Cue
   /** The student has heard how this quiz went. */
   debriefed?: boolean
+  /** Questions whose answer key was wrong. They no longer count. */
+  voided?: string[]
   /** Answers in the student's own words, waiting for the teacher. */
   waiting: { question: string; answer: string; confidence?: 1 | 2 | 3; hints: number; helped: boolean }[]
   at: string
@@ -48,7 +50,7 @@ const CODE = /^profx(-[2-9a-hjkmnp-tv-z]{5}){4}$/
 /** The store never sees the code itself, so a leaked database does not open anyone's progress. */
 const ownerOf = (code: string) => createHash('sha256').update(code).digest('hex').slice(0, 40)
 
-const LIMIT = { files: 80, ideas: 400, lessons: 400, lesson: 600_000, steps: 60, attempts: 5000, attemptsPerLesson: 300, notes: 500, bytes: 60_000_000, imageBytes: 400_000 }
+const LIMIT = { files: 80, ideas: 400, lessons: 400, lesson: 600_000, steps: 60, attempts: 5000, attemptsPerLesson: 300, lessonBytes: 60_000_000, notes: 500, bytes: 60_000_000, imageBytes: 400_000 }
 export const SHARED = '*'
 
 /** A visual says what kind of thing is being taught, when the teacher did not. */
@@ -142,12 +144,15 @@ export class Room {
 
   /** Old lessons make room for new ones. What the student showed in them is kept. */
   private async keepLesson(lesson: SavedLesson): Promise<void> {
-    if (JSON.stringify(lesson).length > LIMIT.lesson) throw new Problem('That lesson is too big. Send fewer or shorter steps.')
-    const all = await this.store.ids(this.owner, 'lesson')
-    while (all.length && (all.length >= LIMIT.lessons || (await this.store.size(this.owner)) + LIMIT.lesson > LIMIT.bytes)) {
+    const size = JSON.stringify(lesson).length
+    if (size > LIMIT.lesson) throw new Problem('That lesson is too big. Send fewer or shorter steps.')
+    const all = await this.store.sizes(this.owner, 'lesson')
+    let bytes = all.reduce((sum, l) => sum + l.bytes, size)
+    while (all.length >= LIMIT.lessons || (all.length && bytes > LIMIT.lessonBytes)) {
       const old = all.shift()!
-      await this.store.remove(this.owner, 'lesson', old)
-      await this.store.remove(SHARED, 'link', old)
+      bytes -= old.bytes
+      await this.store.remove(this.owner, 'lesson', old.id)
+      await this.store.remove(SHARED, 'link', old.id)
     }
     await this.store.put(this.owner, 'lesson', lesson.id, lesson, 'new')
     await this.link(lesson.id)
@@ -170,7 +175,8 @@ export class Room {
   async saveFile(file: ReadFile, course: string, relayed: boolean): Promise<{ file: SavedFile; note?: string }> {
     const all = await this.files()
     const body = JSON.stringify(file.pages)
-    const id = createHash('sha256').update(file.pages.length ? body : file.name).digest('hex').slice(0, 24)
+    // Two scans without text look the same from here, so then the name tells them apart.
+    const id = createHash('sha256').update(file.pages.some((p) => p.text.trim()) ? body : `${file.name}:${body}`).digest('hex').slice(0, 24)
     const same = all.find((f) => f.id === id)
     if (same) return { file: same, note: same.name === file.name ? `"${file.name}" was already saved.` : `"${file.name}" has the same content as "${same.name}", so it was saved once.` }
     if (all.length >= LIMIT.files) throw new Problem(`There is room for ${LIMIT.files} files. Remove some first.`)
@@ -266,30 +272,35 @@ export class Room {
   async next(ask: { intent: Intent; noticed?: SituationName[]; graded?: Situation['graded']; minutes?: number; deadline?: string; topic?: string; idea?: string; course?: string; hasMaterial?: boolean; justAnswered?: boolean; lesson?: string; kind?: IdeaKind; repeat?: boolean }): Promise<Move> {
     const said = ask.lesson ? (await this.lesson(ask.lesson)).lesson : undefined
     const course = ask.course ?? said?.course
-    const [student, ideas, attempts, files] = await Promise.all([this.remember(ask, course), this.ideas(ask.course), this.attempts(), this.files()])
+    const [student, all, attempts, files] = await Promise.all([this.remember(ask, course), this.ideas(ask.course), this.attempts(), this.files()])
     const recent = student.recent.filter((m) => Date.parse(m.at) > Date.parse(this.now()) - SITTING)
-    const parked = waiting({ ideas, recent })
     const wanted = ask.idea ?? ask.topic
     const key = wanted ? keyOf(wanted) : ''
-    const asked = key ? ideas.find((i) => i.id === key || [i.name, ...i.also].some((n) => keyOf(n) === key)) : undefined
+    const asked = key ? all.find((i) => i.id === key || [i.name, ...i.also].some((n) => keyOf(n) === key)) : undefined
+    // Without a course name, the lesson says which course this is. Another course only when they ask for something in it.
+    const here = said && (!asked || asked.courses.includes(said.course ?? '')) ? all.filter((i) => i.courses.includes(said.course ?? '')) : []
+    const ideas = here.length ? here : all
+    const parked = waiting({ ideas, recent })
+    const times = this.time(student, course)
     // With a lesson in hand, the answers in it say what comes next, unless the student moved on to something else.
     // Asking for a quiz means a new one, unless a quiz is what is open.
     const testing = ask.intent === 'quiz' || ask.intent === 'exam'
     const isTest = !!said && !said.debriefed && ['quiz', 'exam'].includes(said.purpose)
-    const given = said && (!testing || isTest) && ['teach', 'unstick', 'assignment', 'resume', 'catchup', 'quiz', 'exam', 'unclear'].includes(ask.intent) && !ask.noticed?.includes('changed_topic') && (!asked || said.ideas.some((i) => i.id === asked.id))
+    const given = said && (!testing || isTest || rescue({ intent: ask.intent, now: this.now(), ideas, attempts, ...times })) && ['teach', 'unstick', 'assignment', 'resume', 'catchup', 'quiz', 'exam', 'unclear'].includes(ask.intent) && !ask.noticed?.includes('changed_topic') && (!asked || said.ideas.some((i) => i.id === asked.id))
       ? [...new Map(attempts.filter((a) => a.lesson === said.id).map((a) => [a.question, a])).values()] : []
     // A parked idea stays parked, or the next step would bring it straight back.
-    const answers = given.filter((a) => !parked.has(a.idea) && (!asked || a.idea === asked.id))
-    const worst = [...given].sort((a, b) => cost(b) - cost(a))[0]
+    const answers = given.filter((a) => !parked.has(a.idea) && (!asked || parked.has(asked.id) || a.idea === asked.id))
+    const questions = (said?.steps.flatMap((s) => (s.question ? [s.question.id!] : [])) ?? []).filter((q) => !said?.voided?.includes(q))
+    const counted = given.filter((a) => questions.includes(a.question))
+    const worst = [...counted].sort((a, b) => cost(b) - cost(a))[0]
     // The basic that is being fixed comes before what rests on it.
     const fixing = recent.findLast((m) => m.kind === 'fix_basic')?.idea
     // An idea is still open when the last answer on it was wrong, even if another idea went well afterwards.
     const open = answers.filter((a) => a.result !== 'right' && answers.findLast((b) => b.idea === a.idea) === a).sort((a, b) => Number(b.idea === fixing) - Number(a.idea === fixing) || cost(b) - cost(a) || b.at.localeCompare(a.at))[0]
-    const questions = said?.steps.flatMap((s) => (s.question ? [s.question.id!] : [])) ?? []
     const isWaiting = (q: string) => !!said?.waiting.some((w) => w.question === q)
     const finished = questions.every((q) => isWaiting(q) || given.some((a) => a.question === q))
-    const quizzed = said && isTest && given.length && finished
-      ? { right: given.filter((a) => a.result === 'right').length, of: questions.length, waiting: questions.some(isWaiting), ...(worst && cost(worst) && { fix: describe(said, worst) }) } : undefined
+    const quizzed = said && isTest && said.complete && counted.length && finished
+      ? { right: counted.filter((a) => a.result === 'right').length, of: questions.length, waiting: questions.some(isWaiting), ...(worst && cost(worst) && { fix: describe(said, worst) }) } : undefined
     const answered = (quizzed && worst && cost(worst) ? worst : open) ?? answers.at(-1)
     // Naming the parked idea again by habit, with the same lesson in hand, is not a request to go back to it.
     const back = said && asked && parked.has(asked.id) ? undefined : asked
@@ -301,7 +312,7 @@ export class Room {
     const move = decide({
       now: this.now(), intent: ask.intent, noticed, graded: ask.graded ?? 'unknown', hasMaterial: !!ask.hasMaterial || files.length > 0,
       ideas: about, attempts, recent, level: student.profile.level ?? (attempts.length ? 'some' : 'beginner'), justAnswered: !!ask.justAnswered || (!!answered && focus?.id === answered.idea), ...(quizzed && { quizzed }), quizOpen: testing && isTest && !finished,
-      ...this.time(student, course),
+      ...times,
       ...(focus && { focus }), ...(ask.topic && { topic: ask.topic }), ...(ask.kind && { kind: ask.kind }),
     })
     // The screen and the chat both ask after an answer. The same move for the same answer is one move.
@@ -316,16 +327,20 @@ export class Room {
   async remember(ask: { minutes?: number; deadline?: string; noticed?: SituationName[] }, course = ''): Promise<Student> {
     const access = (ask.noticed ?? []).filter((n) => n === 'cannot_see' || n === 'second_language')
     if (ask.minutes === undefined && !ask.deadline && !access.length) return this.student()
-    const time = { ...(ask.minutes !== undefined && { until: new Date(Date.parse(this.now()) + ask.minutes * 60_000).toISOString() }), ...(ask.deadline && { deadline: ask.deadline }) }
+    const time = { ...(ask.minutes !== undefined && { until: new Date(Date.parse(this.now()) + ask.minutes * 60_000).toISOString() }), ...(ask.deadline && { deadline: ask.deadline, ...(ask.minutes === undefined && { until: undefined }) }) }
     return this.change<Student>('student', this.owner, (s) => ({
       ...s, times: { ...s.times, [course]: { ...s.times?.[course], ...time } },
       ...(access.length && { profile: { ...s.profile, access: [...new Set([...(s.profile.access ?? []), ...access])] } }),
     }))
   }
   private time(student: Student, course = ''): { minutes?: number; deadline?: string } {
-    const t = student.times?.[course] ?? student.times?.['']
-    const left = t?.until ? (Date.parse(t.until) - Date.parse(this.now())) / 60_000 : 0
-    return { ...(left > 0 && { minutes: left }), ...(t?.deadline && { deadline: t.deadline }) }
+    const now = Date.parse(this.now())
+    // What they said for this course first, then what they said without naming one.
+    const said = [student.times?.[course], student.times?.['']].filter((t) => t !== undefined)
+    const deadline = said.map((t) => t.deadline).find((d) => d && Date.parse(d) > now)
+    const left = said.flatMap((t) => (t.until ? [Date.parse(t.until) - now] : [])).filter((ms) => ms > -SITTING)
+    const minutes = left.find((ms) => ms > 0) ?? (left.length && !deadline ? 0 : undefined)
+    return { ...(minutes !== undefined && { minutes: minutes / 60_000 }), ...(deadline && { deadline }) }
   }
 
   async plan(course?: string) {
@@ -480,6 +495,7 @@ export class Room {
     const wrong = (await this.attempts()).filter((a) => a.lesson === lessonId && questions.has(a.question))
     for (const a of wrong) await this.store.remove(this.owner, 'attempt', a.id)
     this.#attempts = undefined
+    await this.change<SavedLesson>('lesson', lessonId, (l) => ({ ...l, voided: [...(l.voided ?? []), ...[...questions].filter((q) => q !== undefined)], waiting: l.waiting.filter((w) => !questions.has(w.question)) }))
     return wrong.length
   }
 
@@ -514,8 +530,9 @@ export class Room {
     // Whoever holds a lesson id can answer in it, and must not be able to push out everything else.
     if (all.filter((a) => a.lesson === attempt.lesson && a.id !== attempt.id).length >= LIMIT.attemptsPerLesson) throw new Problem('This lesson has too many answers. Open a new one.')
     try {
-      await this.store.put(this.owner, 'attempt', attempt.id, { ...attempt, at: this.now() }, again ? 'any' : 'new')
-      this.#attempts = undefined
+      const saved = { ...attempt, at: this.now() }
+      await this.store.put(this.owner, 'attempt', attempt.id, saved, again ? 'any' : 'new')
+      this.#attempts = Promise.resolve([...all.filter((a) => a.id !== attempt.id), saved])
       for (const old of all.slice(0, Math.max(0, all.length + 1 - LIMIT.attempts))) await this.store.remove(this.owner, 'attempt', old.id)
       return true
     } catch (error) {

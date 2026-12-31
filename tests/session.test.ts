@@ -83,13 +83,32 @@ describe('a whole session', () => {
 
   it('remembers how much time is left, per course', async () => {
     const s = await student([])
-    expect(await s.next('exam', { minutes: 180, hasMaterial: true })).toMatchObject({ kind: 'map', visuals: [] })
+    expect(await s.next('exam', { deadline: '2027-01-10T12:00:00.000Z', hasMaterial: true })).toMatchObject({ kind: 'map', visuals: [] })
     await (await s.room()).saveIdeas([idea('Base'), idea('Top', ['Base'])], 'C')
     expect(await s.next('exam', {})).toMatchObject({ kind: 'teach', idea: 'base' })
+    const lesson = await s.open(check('Base'))
+    await s.answer(lesson.id, 0, false)
+    expect((await s.next('exam', { lesson: lesson.id })).kind).toBe('target_mistake')
     const left = (await (await s.room()).plan('C')).have!
     expect(left).toBeLessThan(180)
     expect(left).toBeGreaterThan(160)
     expect((await (await s.room()).plan('Another')).have).toBeUndefined()
+  })
+
+  it('closes when the time they had is over, and goes on if they want to', async () => {
+    const s = await student()
+    await s.next('teach', { minutes: 30 })
+    s.later(1)
+    expect((await s.next('teach')).rule).toBe('time is up')
+    expect((await s.next('teach')).kind).not.toBe('wrap_up')
+    await s.next('exam', { course: undefined, deadline: '2027-01-10T14:00:00.000Z' })
+    expect((await (await s.room()).plan('C')).have).toBeGreaterThan(60)
+  })
+
+  it('gives a practice exam to someone who asks for one', async () => {
+    const s = await student()
+    expect((await s.next('exam', { minutes: 60 })).kind).toBe('exam')
+    expect((await s.next('exam', { deadline: '2027-01-11T08:00:00.000Z' })).kind).toBe('exam')
   })
 
   it('goes on after an easy win instead of offering one for ever', async () => {
@@ -134,6 +153,39 @@ describe('a whole session', () => {
     const move = await s.next('assignment', { ...work, lesson: lesson.id })
     expect(move.kind).toBe('target_mistake')
     expect(move.never.join(' ')).toContain('graded question')
+  })
+
+  it('moves on in graded work too, and never answers what may be graded', async () => {
+    const s = await student()
+    const lesson = await s.open([...check('Base', 6), ...check('Other', 2)])
+    for (let i = 0; i < 6; i++) await s.answer(lesson.id, i, false)
+    const work = { graded: 'yes' as const, topic: 'Base', lesson: lesson.id }
+    expect(await s.next('assignment', work)).toMatchObject({ idea: 'other' })
+    await s.answer(lesson.id, 6, false)
+    expect(await s.next('assignment', work)).toMatchObject({ idea: 'other', kind: 'target_mistake' })
+    const asked = { lesson: lesson.id, noticed: ['just_answer' as const] }
+    expect((await s.next('teach', { ...asked, graded: 'unknown' })).kind).toBe('ask_one_question')
+    expect((await s.next('answer', { lesson: lesson.id, topic: 'Other', graded: 'yes' })).kind).toBe('similar_example')
+  })
+
+  it('counts a quiz by the questions that are still in it', async () => {
+    const s = await student()
+    const quiz = await s.open(check('Base', 3), 'quiz')
+    for (let i = 0; i < 3; i++) await s.answer(quiz.id, i, i > 0)
+    await (await s.room()).voidAnswers(quiz.id, [quiz.steps[0]!.id!])
+    expect((await s.next('quiz', { lesson: quiz.id })).how).toContain('2 of 2')
+    const r = await s.room()
+    const { lesson: growing } = await r.teach({ title: 'Q', purpose: 'quiz', course: 'C', ideas: [], steps: check('Base'), complete: false })
+    await s.answer(growing.id, 0, true)
+    expect((await s.next('teach', { lesson: growing.id })).kind).not.toBe('debrief')
+  })
+
+  it('stays in the course of the open lesson', async () => {
+    const s = await student([idea('Base'), idea('Other')])
+    await (await s.room()).saveIdeas([{ ...idea('Cell'), quotes: [] }], 'Bio')
+    const lesson = await s.open(check('Base', 6))
+    for (let i = 0; i < 6; i++) await s.answer(lesson.id, i, false)
+    expect((await s.next('teach', { course: undefined, lesson: lesson.id })).idea).toBe('other')
   })
 
   it('remembers that someone cannot see the board', async () => {
