@@ -189,7 +189,7 @@ test('steering without typing a prompt', async ({ page }) => {
   await expect(app.getByText('Saved in your notes.')).toBeVisible()
   await button(app, 'Not clear?').click()
   await button(app, 'Simpler').click()
-  expect((await messages(page)).at(-1)).toContain('more simply')
+  await expect.poll(async () => (await messages(page)).at(-1)).toContain('more simply')
 })
 
 test('files are read on the screen and reach the teacher', async ({ page }) => {

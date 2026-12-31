@@ -182,7 +182,8 @@ export class Room {
   /** A lesson id only opens the pages its lesson points at. */
   async citedPage(lessonId: string, name: string, n: number): Promise<{ page: Page; image?: string }> {
     const { lesson } = await this.lesson(lessonId)
-    if (!JSON.stringify(lesson.steps).includes(`"file":${JSON.stringify(name)}`)) throw new Problem('This lesson does not use that file.')
+    const cited = (p: Pick<Step, 'visual' | 'question'> & { sources?: Source[] }) => [...(p.sources ?? []), ...(p.question?.sources ?? []), ...(p.visual?.type === 'page' ? [p.visual] : [])]
+    if (!lesson.steps.flatMap((s) => [...cited(s), ...(s.rescue ? cited(s.rescue) : [])]).some((c) => c.file === name && c.page === n)) throw new Problem('This lesson does not use that page.')
     return this.page(name, n)
   }
 

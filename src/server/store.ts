@@ -76,6 +76,8 @@ class SqlStore implements Store {
   async expire(before: string) {
     // Upload links open more than a lesson link does, so they only live for a day or two.
     await this.#run("delete from records where student = '*' and kind = 'link' and id like 'u-%' and at < $1", [new Date(Date.now() - 86_400_000).toISOString()])
+    // Someone who opened ProfX once and saved nothing leaves only an empty record behind.
+    await this.#run("delete from records where kind = 'student' and at < $1 and not exists (select 1 from records r where r.student = records.student and r.kind <> 'student')", [new Date(Date.now() - 2 * 86_400_000).toISOString()])
     const old = await this.#run("select id, value from records where student <> '*' and kind = 'student'", [])
     const gone = old.filter((r) => String((JSON.parse(String(r.value)) as { seen?: string }).seen ?? '') < before)
     for (const r of gone) await this.forget(String(r.id))
