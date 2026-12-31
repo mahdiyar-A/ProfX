@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Intent } from '../src/server/brain.ts'
 import { Room } from '../src/server/room.ts'
 import { sqliteStore, type Store } from '../src/server/store.ts'
-import { choice } from './helpers.ts'
+import { choice, file } from './helpers.ts'
 
 const idea = (name: string, needs: string[] = []) => ({ name, also: [], kind: 'concept' as const, gist: 'g', needs, quotes: [], mistakes: [] })
 const check = (about: string, n = 1) => Array.from({ length: n }, (_, i) => ({ kind: 'check', say: 'x', idea: about, question: { ...choice(`${about} ${i}?`), idea: about } }))
@@ -53,6 +53,7 @@ describe('a whole session', () => {
     for (let i = 1; i < 6; i++) move = await s.answer(lesson.id, i, false)
     expect(move.kind).toBe('park_it')
     expect(move.how).toContain('Other')
+    expect((await s.next('teach', { lesson: lesson.id, topic: 'Base' })).kind).toBe('park_it')
     for (let i = 0; i < 3; i++) expect((await s.next('teach', { lesson: lesson.id, topic: 'Base' })).idea).toBe('other')
   })
 
@@ -72,13 +73,13 @@ describe('a whole session', () => {
     expect(await right.next('teach', { lesson: b.id })).toMatchObject({ idea: 'top', kind: 'another_way' })
   })
 
-  it('counts the same move once when the screen and the chat both ask', async () => {
+  it('counts a move when the teacher asks for it, not when the screen does', async () => {
     const s = await student()
     const lesson = await s.open(check('Base', 3))
     const first = await s.answer(lesson.id, 0, false)
-    const count = (await (await s.room()).student()).recent.length
-    expect((await s.next('teach', { lesson: lesson.id })).kind).toBe(first.kind)
-    expect((await (await s.room()).student()).recent).toHaveLength(count)
+    expect((await (await s.room()).student()).recent).toHaveLength(0)
+    for (let i = 0; i < 2; i++) expect((await s.next('teach', { lesson: lesson.id })).kind).toBe(first.kind)
+    expect((await (await s.room()).student()).recent).toHaveLength(1)
   })
 
   it('remembers how much time is left, per course', async () => {
@@ -160,6 +161,7 @@ describe('a whole session', () => {
     const lesson = await s.open([...check('Base', 6), ...check('Other', 2)])
     for (let i = 0; i < 6; i++) await s.answer(lesson.id, i, false)
     const work = { graded: 'yes' as const, topic: 'Base', lesson: lesson.id }
+    expect((await s.next('assignment', work)).kind).toBe('park_it')
     expect(await s.next('assignment', work)).toMatchObject({ idea: 'other' })
     await s.answer(lesson.id, 6, false)
     expect(await s.next('assignment', work)).toMatchObject({ idea: 'other', kind: 'target_mistake' })
@@ -185,7 +187,76 @@ describe('a whole session', () => {
     await (await s.room()).saveIdeas([{ ...idea('Cell'), quotes: [] }], 'Bio')
     const lesson = await s.open(check('Base', 6))
     for (let i = 0; i < 6; i++) await s.answer(lesson.id, i, false)
+    expect((await s.next('teach', { course: undefined, lesson: lesson.id })).how).toContain('go to Other')
     expect((await s.next('teach', { course: undefined, lesson: lesson.id })).idea).toBe('other')
+  })
+
+  it('does not give up after a bad quiz that nobody has talked about yet', async () => {
+    const s = await student([idea('Base')])
+    const own = { kind: 'check', say: 'x', idea: 'Base', question: { ask: 'Why?', because: 'b', idea: 'Base', answer: { type: 'explain', points: ['one', 'two'] } } }
+    const quiz = await s.open([...check('Base', 3), own], 'quiz')
+    for (let i = 0; i < 3; i++) await s.answer(quiz.id, i, false)
+    const why = quiz.steps[3]!.question!.id!
+    await (await s.room()).answer(quiz.id, { attempt: 'attempt-own', question: why, response: 'one', hints: 0, helped: false })
+    expect((await (await s.room()).grade(quiz.id, why, [true, false], {})).move).toMatchObject({ kind: 'debrief', idea: 'base' })
+    await (await s.room()).changeLesson(quiz.id, { add: check('Base') })
+    await s.answer(quiz.id, 4, true)
+    expect((await s.next('teach', { lesson: quiz.id })).kind).toBe('practise')
+  })
+
+  it('waits for the open lesson instead of starting it again', async () => {
+    const s = await student()
+    const lesson = await s.open(check('Base', 2))
+    expect((await s.next('teach', { lesson: lesson.id })).rule).toBe('lesson still open')
+    expect((await s.next('teach', { lesson: lesson.id, topic: 'Other' })).rule).toBe('start')
+    expect((await s.next('teach', { lesson: lesson.id, noticed: ['too_hard'] })).rule).toBe('too hard')
+    await s.answer(lesson.id, 0, false)
+    expect((await s.next('teach', { lesson: lesson.id })).kind).toBe('target_mistake')
+  })
+
+  it('picks up the idea they stopped at', async () => {
+    const s = await student()
+    const lesson = await s.open(check('Other'))
+    await s.answer(lesson.id, 0, false)
+    s.later(8)
+    expect(await s.next('resume')).toMatchObject({ rule: 'where they stopped', idea: 'other' })
+    expect(await s.next('resume', { course: undefined })).toMatchObject({ idea: 'other' })
+  })
+
+  it('knows a course by any spelling, and keeps other courses out', async () => {
+    const s = await student([])
+    const r = await s.room()
+    await r.saveFile(file('Lecture 1.pdf', 'Loss means the network is full.'), 'CPSC 441', false)
+    for (const name of ['cpsc441', 'CPSC-441', 'CPSC 441']) expect(await r.courseName(name)).toBe('CPSC 441')
+    expect(await r.courseName('CPSC 457')).toBe('CPSC 457')
+    await r.saveFile(file('Notes.pdf', 'Pointers hold an address.'), 'C', false)
+    for (const name of ['C++', 'C#', 'ریاضی']) expect(await r.courseName(name)).toBe(name)
+    expect((await s.next('exam', { course: 'History', topic: 'World War 1' })).why).not.toContain('your files')
+    expect((await s.next('exam', { course: 'CPSC 441', topic: 'loss' })).why).toContain('your files')
+  })
+
+  it('remembers what kind of thing the teacher said it is', async () => {
+    const s = await student([])
+    await s.next('teach', { topic: 'Long division', kind: 'procedure' })
+    const r = await s.room()
+    await r.teach({ title: 'L', purpose: 'teach', course: 'C', ideas: ['Long division'], steps: check('Long division'), complete: true })
+    expect((await r.ideas())[0]!.kind).toBe('procedure')
+  })
+
+  it('keeps answers given in the chat when there is no screen', async () => {
+    const s = await student()
+    const number = { kind: 'check', say: 'x', idea: 'Base', question: { ask: 'Half of 20?', because: 'b', idea: 'Base', answer: { type: 'number', value: '10', traps: [{ value: '1', mistake: 'starts over', say: 'x' }] } } }
+    const lesson = await s.open([...check('Base', 2), number])
+    const [a, b, c] = lesson.steps.map((x) => x.question!.id!)
+    const say = async (q: string, covered: boolean[], answer?: string) => (await s.room()).grade(lesson.id, q, covered, answer ? { answer } : {})
+    expect((await say(a!, [true], 'it halves')).result).toBe('right')
+    // Code decides on a number, whatever the teacher thought.
+    expect((await say(c!, [true], '1')).result).toBe('wrong')
+    expect((await (await s.room()).attempts()).at(-1)!.mistake).toBe('starts over')
+    await expect(say(b!, [true])).rejects.toThrow('on the screen')
+    await s.answer(lesson.id, 1, false)
+    await say(b!, [true], 'it halves')
+    expect((await (await s.room()).attempts()).at(-1)).toMatchObject({ result: 'right', helped: true })
   })
 
   it('remembers that someone cannot see the board', async () => {

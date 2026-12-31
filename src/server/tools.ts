@@ -107,6 +107,7 @@ export function buildServer(setup: Setup): McpServer {
     if (!setup.local && !code) throw new Problem('Pass `student`: the code next_step returned. If you do not have it yet, call next_step first.')
     return open(code)
   }
+  const named = async <T extends { course?: string | undefined }>(room: Room, a: T): Promise<T> => (a.course ? { ...a, course: await room.courseName(a.course) } : a)
   const student = z.string().max(60).optional().describe(setup.local ? 'Leave out' : 'The student code from next_step')
   const course = z.string().trim().min(1).max(80).optional().describe('Course or subject name, the same each time, for example "CPSC 441"')
   const ui = (resourceUri: string) => ({ ui: { resourceUri } })
@@ -136,13 +137,14 @@ export function buildServer(setup: Setup): McpServer {
       lesson: z.string().max(40).optional().describe('A lesson id, to read what happened in it'),
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-  }, (a) => safely(async () => {
-    const room = await open(a.student)
+  }, (given) => safely(async () => {
+    const room = await open(given.student)
+    const a = await named(room, given)
     const { deadline, ...facts } = a.about ?? {}
     const profile = a.about ? await room.learnAbout(facts) : (await room.student()).profile
     const report = a.lesson ? await room.report(a.lesson) : []
     const move = await room.next({ intent: a.intent, noticed: a.noticed, graded: a.graded, hasMaterial: a.has_material, ...(a.lesson && { lesson: a.lesson }), ...(a.minutes && { minutes: a.minutes }), ...(deadline && { deadline }), ...(a.topic && { topic: a.topic }), ...(a.idea && { idea: a.idea }), ...(a.course && { course: a.course }), ...(a.kind && { kind: a.kind }) })
-    const [progress, files, current, weak] = await Promise.all([room.progress(a.course), room.files(), room.student(), room.weakSpots(a.course)])
+    const [progress, files, current, weak] = await Promise.all([room.progress(a.course), room.filesFor(a.course), room.student(), room.weakSpots(a.course)])
     const shown = progress.filter((p) => p.level === 'practised' || p.level === 'proven').map((p) => p.name)
     const plan = ['catchup', 'exam', 'resume', 'teach', 'map'].includes(a.intent) && progress.length > 1 ? await room.plan(a.course) : undefined
     const quiet = ['stop_teaching', 'decline', 'answer', 'ask_one_question', 'notes'].includes(move.kind)
@@ -162,6 +164,7 @@ export function buildServer(setup: Setup): McpServer {
       focus?.quotes.length && `In their files: ${focus.quotes.slice(0, 4).map((q) => `${q.file} p.${q.page} "${q.text.slice(0, 160)}"`).join('; ')}`,
       Object.keys(profile).length && `About the student: ${JSON.stringify(profile)}`,
       shown.length && `Shown without help: ${shown.slice(0, 20).join(', ')}`,
+      a.intent === 'cheatsheet' && weak.shaky.length && `Not solid yet: ${weak.shaky.slice(0, 12).join(', ')}`,
       weak.due.length && `Due for a quick check: ${weak.due.slice(0, 6).join(', ')}`,
       weak.mistakes.length && `Mistakes that come back: ${weak.mistakes.slice(0, 5).map((m) => `"${m.mistake}" ×${m.times}`).join(', ')}`,
       weak.sureButWrong.length && `Sure but wrong: ${weak.sureButWrong.slice(0, 5).join(', ')}`,
@@ -183,8 +186,9 @@ export function buildServer(setup: Setup): McpServer {
     inputSchema: z.object({ student, course, ...(setup.local && { paths: z.array(z.string().min(1).max(500)).max(50).optional().describe('Only files or folders the student asked for') }) }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     _meta: ui(FILES_SCREEN),
-  }, (a) => safely(async () => {
-    const room = await need(a.student)
+  }, (given) => safely(async () => {
+    const room = await need(given.student)
+    const a = await named(room, given)
     const into = a.course ?? 'General'
     const paths = (a as { paths?: string[] }).paths
     if (setup.local && paths?.length) {
@@ -206,8 +210,9 @@ export function buildServer(setup: Setup): McpServer {
     description: 'Saves text you can already read in this chat (an attached PDF, a photo of notes, a pasted page) so lessons can point back to it. Copy the words exactly, page by page. Do not summarise and do not fill gaps: write [unclear] where you cannot read it.',
     inputSchema: z.object({ student, course, name: z.string().trim().min(1).max(200).describe('File name or a short title'), pages: z.array(z.object({ n: z.number().int().positive(), text: z.string().trim().min(1).max(20_000) })).min(1).max(40) }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-  }, (a) => safely(async () => {
-    const room = await need(a.student)
+  }, (given) => safely(async () => {
+    const room = await need(given.student)
+    const a = await named(room, given)
     const pages = a.pages.map((p) => ({ n: p.n, text: p.text, lines: p.text.split('\n').map((t) => ({ text: t })), heading: p.text.split('\n').find((l) => l.trim().length > 2)?.replace(/^#+\s*/, '').trim().slice(0, 90) ?? '' }))
     const { file, note } = await room.saveFile({ name: a.name, kind: 'text', pages, warnings: [] }, a.course ?? 'General', true)
     return text(note ?? `Saved ${file.pageCount} page${file.pageCount === 1 ? '' : 's'} as "${file.name}". Quotes from it are marked as read by you, because ProfX has not seen the original.`)
@@ -218,8 +223,9 @@ export function buildServer(setup: Setup): McpServer {
     description: 'Without pages or search: a short overview of every saved file (what it is, outline, main terms, what the files share) made without spending your context on full text. Then ask for only the pages you need, or search. Quotes in lessons must use these exact words.',
     inputSchema: z.object({ student, course, file: z.string().max(200).optional(), pages: z.array(z.number().int().positive()).max(50).optional(), search: z.string().max(200).optional() }),
     annotations: { readOnlyHint: true, openWorldHint: false },
-  }, (a) => safely(async () => {
-    const room = await need(a.student)
+  }, (given) => safely(async () => {
+    const room = await need(given.student)
+    const a = await named(room, given)
     const files = (await room.files()).filter((f) => !a.course || f.course === a.course)
     if (!files.length) throw new Problem('No files are saved yet. Use add_files, or add_text for words you can already read.')
     if (a.search) {
@@ -258,8 +264,9 @@ export function buildServer(setup: Setup): McpServer {
     description: 'Saves the main ideas of a file, a folder or a subject and how they depend on each other. ProfX joins the same idea from different files, checks every quote against the real page, ranks what matters with reasons, and returns a study path. Use it for anything larger than one idea. Send up to 25 at a time.',
     inputSchema: z.object({ student, course, ideas: z.array(IdeaInput).min(1).max(25), minutes: z.number().positive().max(10_000).optional() }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-  }, (a) => safely(async () => {
-    const room = await need(a.student)
+  }, (given) => safely(async () => {
+    const room = await need(given.student)
+    const a = await named(room, given)
     const name = a.course ?? 'General'
     const { ideas, notes } = await room.saveIdeas(a.ideas, name)
     if (a.minutes) await room.remember({ minutes: a.minutes }, name)
@@ -293,8 +300,9 @@ export function buildServer(setup: Setup): McpServer {
     inputSchema: teachInput,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     _meta: ui(LESSON_SCREEN),
-  }, (a) => safely(async () => {
-    const room = await need(a.student)
+  }, (given) => safely(async () => {
+    const room = await need(given.student)
+    const a = await named(room, given)
     const { lesson, problems, notes } = await room.teach({ title: a.title, purpose: a.purpose, ideas: a.ideas, steps: a.steps, complete: !a.more, ...(a.why && { why: a.why }), ...(a.course && { course: a.course }), ...(a.language && { language: a.language }), ...(a.minutes && { minutes: a.minutes }) })
     return lessonResult(lesson, [
       lessonText(lesson),
@@ -326,7 +334,7 @@ export function buildServer(setup: Setup): McpServer {
 
   server.registerTool('grade_answer', {
     title: 'Mark an answer in their own words',
-    description: 'For "explain" questions only. Say for each required point, in order, whether the answer really covers it. Be strict on meaning and kind about wording. The result and the next move follow from that.',
+    description: 'Marks "explain" answers. Say for each required point, in order, whether the answer really covers it. Be strict on meaning and kind about wording. The result and the next move follow from that. Also records any other question they answered in the chat because the screen did not show: pass their words in `answer` and one value in `covered`.',
     inputSchema: z.object({
       student, lesson: z.string().min(1).max(40), question: z.string().min(1).max(60),
       covered: z.array(z.boolean()).min(1).max(5), mistake: z.string().max(160).optional().describe('A wrong belief the answer shows, if any'),
@@ -345,8 +353,9 @@ export function buildServer(setup: Setup): McpServer {
     inputSchema: z.object({ student, course, what: z.enum(['map', 'progress', 'notes', 'lesson']), lesson: z.string().max(40).optional() }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     _meta: ui(LESSON_SCREEN),
-  }, (a) => safely(async () => {
-    const room = await need(a.student)
+  }, (given) => safely(async () => {
+    const room = await need(given.student)
+    const a = await named(room, given)
     if (a.what === 'lesson') {
       const id = a.lesson ?? (await room.student()).current
       if (!id) throw new Problem('There is no saved lesson yet.')

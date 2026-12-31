@@ -38,6 +38,8 @@ export type Situation = {
   quizzed?: { right: number; of: number; fix?: string; waiting: boolean }
   /** They are in the middle of a quiz or practice exam, and that is what they ask about. */
   quizOpen?: boolean
+  /** The open lesson still waits for a first answer. */
+  lessonOpen?: boolean
   /** Moves made in this sitting. */
   recent: { kind: MoveKind; idea?: string }[]
   /** How well they said or showed they know the subject. */
@@ -190,6 +192,8 @@ const RULES: Rule[] = [
 
   ['time is up', (s) => s.minutes === 0 && !made(s, 'wrap_up'), () => ({ kind: 'wrap_up', why: 'That is the time you had.', how: 'Say what they can now do alone and the one thing to look at next. Offer to go on if they have more time.', steps: ['recap'] })],
 
+  ['lesson still open', (s) => !!s.lessonOpen, () => ({ kind: 'teach', why: '', how: 'The lesson on their screen still waits for a first answer. Reply to what they said in a line or two, point at the right step with `cue` in change_lesson if that helps, and let them go on. Do not open another lesson on this.' })],
+
   // moving through an idea
   ['shown alone, new case next', (s) => s.state.level === 'practised' && s.last?.newContext === false && minutesLeft(s) > 180 && !usedTwice(s, 'new_context'), (s) => ({ kind: 'new_context', why: 'You can do it. Now somewhere it looks different.', how: `Use ${name(s)} in a situation they have not seen, without saying that it is the same idea. Set \`newContext: true\` on that question.`, steps: ['check'] })],
   ['nearly there', (s) => s.state.level === 'learning' && s.last?.result === 'right', (s) => ({ kind: 'practise', why: 'One more on your own.', how: 'A different question of a different type, no hints.', steps: ['check'], visuals: [] })],
@@ -200,6 +204,7 @@ const RULES: Rule[] = [
     const next = nextIdea(s)!
     return { ...open({ ...s, focus: next }), idea: next.id, why: `You have ${name(s)}. Next is ${next.name}${next.importance.reasons[0] ? `, because ${next.importance.reasons[0]}` : ''}.` }
   }],
+  ['where they stopped', (s) => s.intent === 'resume' && !s.justAnswered && s.mine.length > 0, (s) => ({ kind: 'practise', why: `Last time we were working on ${name(s)}. We pick it up there.`, how: 'Start with one question on it, not a recap. Right: go on. Wrong: fix only what was missing.', steps: ['try', 'explain'], visuals: visualsFor(s) })],
   ['start', () => true, (s) => {
     const first = s.focus ?? nextIdea(s)
     return first ? { ...open({ ...s, focus: first }), idea: first.id } : open(s)

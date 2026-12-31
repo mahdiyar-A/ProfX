@@ -50,7 +50,8 @@ describe('what a student has shown', () => {
     const room = await Room.open(sqliteStore(':memory:'), undefined)
     const { lesson } = await teach(room, { ideas: ['Loss'] })
     for (let i = 0; i < 3; i++) await room.answer(lesson.id, attempt('attempt-1', lesson.steps[0]!.question!.id!, 1))
-    expect((await room.student()).recent).toHaveLength(1)
+    expect((await room.attempts())).toHaveLength(1)
+    expect((await room.student()).recent).toHaveLength(0)
   })
 })
 

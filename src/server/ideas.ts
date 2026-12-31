@@ -249,7 +249,7 @@ export function rank(ideas: Idea[], files: readonly ReadFile[]): Idea[] {
     const users = above.get(idea.id)!.size
     const reasons: string[] = []
     if (exams) reasons.push(`it is in ${exams} past exam${exams > 1 ? 's' : ''}`)
-    if (users) reasons.push(`${users} other idea${users > 1 ? 's' : ''} build on it`)
+    if (users) reasons.push(`${users} other idea${users > 1 ? 's build' : ' builds'} on it`)
     if (syllabus) reasons.push('the course outline names it')
     if (inFiles > 1) reasons.push(`${inFiles} of your files cover it`)
     else if (pages > 2) reasons.push(`it is on ${pages} pages`)

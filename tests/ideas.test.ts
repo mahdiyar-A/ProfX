@@ -62,7 +62,7 @@ describe('the course map', () => {
   it('ranks by evidence and keeps the reasons', () => {
     const { ideas } = mergeIdeas([], [input({ name: 'Footnotes' }), input({ name: 'Congestion window' }), input({ name: 'TCP', needs: ['Congestion window'] })], files)
     expect(ideas[0]!.name).toBe('Congestion window')
-    expect(ideas[0]!.importance.reasons.join(' ')).toMatch(/past exam[\s\S]*build on it/)
+    expect(ideas[0]!.importance.reasons.join(' ')).toMatch(/past exam[\s\S]*builds? on it/)
     expect(ideas.at(-1)!.importance.reasons).toEqual([])
   })
   it('drops a false quote but keeps the idea', () => {

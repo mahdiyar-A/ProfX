@@ -123,6 +123,17 @@ describe('over a real connection', () => {
     expect((await call('read_material', { student })).error).toBe(true)
   })
 
+  it('finds a course under another spelling, and names what is not solid on a cheat sheet', async () => {
+    const student = codeIn((await call('next_step', { intent: 'teach' })).text)
+    await call('add_text', { student, name: 'Lecture 1', course: 'CPSC 441', pages: [{ n: 1, text: 'Loss means the network is full, so the sender slows down.' }] })
+    const made = await call('teach', { student, title: 'Loss', course: 'cpsc441', ideas: ['Loss'], steps: [{ kind: 'check', say: 'x', question: choice('Why slow down?') }], complete: true })
+    await call('answer', { student, lesson: lessonIn(made.text), attempt: 'attempt-1', question: made.data.steps?.[0]?.question?.id ?? /Question (\w+):/.exec(made.text)![1], response: 1, hints: 0, helped: false })
+    const sheet = (await call('next_step', { student, intent: 'cheatsheet', course: 'cpsc 441' })).text
+    expect(sheet).toContain('Lecture 1')
+    expect(sheet).toContain('Not solid yet: Loss')
+    expect((await call('next_step', { student, intent: 'exam', course: 'History', topic: 'World War 1' })).text).not.toContain('Lecture 1')
+  })
+
   it('does not drag a new topic into an old course', async () => {
     const student = codeIn((await call('next_step', { intent: 'teach', topic: 'tcp' })).text)
     await call('save_ideas', { student, course: 'Nets', ideas: [{ name: 'TCP', gist: 'g' }] })
