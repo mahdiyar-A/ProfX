@@ -2,9 +2,14 @@
 import { readdir, readFile as readBytes, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, extname, join, relative, resolve, sep } from 'node:path'
+import './pdf-shapes.ts'
 import * as pdf from 'pdfjs-dist/legacy/build/pdf.mjs'
+import * as pdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs'
 import type { ReadFile } from '../shared/material.ts'
 import { LIMITS, readFile, type PdfLib } from '../shared/read-file.ts'
+
+// The packaged server is one file, so pdf.js cannot look for its worker next to it.
+;(globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = pdfWorker
 
 const COURSE_FILES = new Set(['.pdf', '.pptx', '.docx', '.md', '.markdown', '.txt', '.csv', '.ipynb', '.html', '.py', '.java', '.c', '.h', '.cpp', '.js', '.ts', '.sql', '.r', '.hs', '.s', '.asm', '.tex'])
 const MAX_FILES = 60

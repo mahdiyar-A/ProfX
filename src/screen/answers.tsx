@@ -1,5 +1,5 @@
 /** The eight ways to answer. Each one hands up a response that `score` understands, or undefined while it is unfinished. */
-import { useId, useMemo } from 'react'
+import { useId, useMemo, useRef } from 'react'
 import type { Answer, Question } from '../shared/lesson.ts'
 import { formula } from '../shared/math.ts'
 import { number, Text } from './text.tsx'
@@ -92,9 +92,14 @@ export function Slot({ q, value, set, locked, reveal, enter, numeric }: { q: Que
 function Order({ q, a, value, set, locked }: AnswerProps<'order'>) {
   const pool = useMemo(() => mixed(a.items.length, q.id ?? q.ask), [a, q])
   const placed = (value as number[] | undefined) ?? []
-  const change = (next: number[]) => set(next.length ? next : undefined)
+  const box = useRef<HTMLDivElement>(null)
+  const change = (next: number[]) => {
+    set(next.length ? next : undefined)
+    // The pressed button moves away, so focus goes to the next one still to place.
+    requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('.options button, .placed li:last-child button')?.focus())
+  }
   return (
-    <div className="order">
+    <div ref={box} className="order">
       <ol className="placed" aria-label="Your order">
         {a.items.map((_, at) => placed[at] === undefined
           ? <li key={at} className="empty"><span className="place">{at + 1}</span></li>

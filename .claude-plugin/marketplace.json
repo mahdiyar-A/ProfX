@@ -1,0 +1,12 @@
+{
+  "name": "profx",
+  "owner": { "name": "Mahdiyar" },
+  "metadata": { "description": "ProfX, a teacher in your chat" },
+  "plugins": [
+    {
+      "name": "profx",
+      "source": "./plugin",
+      "description": "Bring anything you need to learn. Get a teacher who knows how to teach it."
+    }
+  ]
+}

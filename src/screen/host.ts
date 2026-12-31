@@ -13,20 +13,23 @@ export function read(result: ToolText, name: string): string | undefined {
   return typeof data?.[name] === 'string' ? (data[name] as string) : new RegExp(`^${name}: (.+)$`, 'm').exec(textOf(result))?.[1]?.trim()
 }
 
+/** The server answered and said no. Asking many more times will not change that. */
+class Refused extends Error {}
+
 export async function call<T>(name: string, args: Record<string, unknown>): Promise<T> {
   const r = (await app.callServerTool({ name, arguments: args }, { timeout: 30_000 })) as ToolText
-  if (r.isError) throw new Error(textOf(r) || 'Something went wrong.')
+  if (r.isError) throw new Refused(textOf(r) || 'Something went wrong.')
   return (r.structuredContent ?? JSON.parse(textOf(r))) as T
 }
 
-/** Tries again after a short wait, for the moment a phone changes network. */
-export async function insist<T>(run: () => Promise<T>, tries = 4): Promise<T> {
+/** Tries again, waiting longer each time. An answer is worth keeping until the connection is back, however long that takes. */
+export async function insist<T>(run: () => Promise<T>, tries = Infinity): Promise<T> {
   for (let i = 1; ; i++) {
     try {
       return await run()
     } catch (error) {
-      if (i >= tries) throw error
-      await new Promise((r) => setTimeout(r, 600 * 2 ** i))
+      if (i >= (error instanceof Refused ? 4 : tries)) throw error
+      await new Promise((r) => setTimeout(r, Math.min(600 * 2 ** i, 20_000)))
     }
   }
 }

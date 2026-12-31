@@ -12,11 +12,12 @@
     "build": "npm run build:lesson && npm run build:files && npm run build:server",
     "build:lesson": "vite build --mode lesson",
     "build:files": "vite build --mode files",
-    "build:server": "esbuild src/server/main.ts --bundle --platform=node --format=esm --target=node22 --external:pg-native --outfile=dist/profx.js --banner:js=\"import{createRequire}from'node:module';const require=createRequire(import.meta.url);\"",
+    "build:server": "esbuild src/server/main.ts --bundle --minify --platform=node --format=esm --target=node22 --external:pg-native --outfile=dist/profx.js --banner:js=\"import{createRequire}from'node:module';const require=createRequire(import.meta.url);\"",
     "start": "node dist/profx.js",
     "check": "tsc --noEmit",
     "test": "vitest run",
-    "test:ui": "playwright test"
+    "test:ui": "playwright test",
+    "package": "npm run build && node scripts/package.mjs"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.5",

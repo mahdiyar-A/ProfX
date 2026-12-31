@@ -53,8 +53,10 @@ function useLesson(id: string | undefined) {
     const next = () => { if (document.hidden || Date.now() - lastTouch.current > 600_000) timer = window.setTimeout(next, 5000); else void look() }
     void look()
     for (const e of ['pointerdown', 'keydown'] as const) window.addEventListener(e, touch, { passive: true })
-    return () => { stopped = true; clearTimeout(timer); for (const e of ['pointerdown', 'keydown'] as const) window.removeEventListener(e, touch) }
-  }, [id])
+    // Leaving this screen usually means typing in the chat, and the teacher may answer by changing the lesson.
+    window.addEventListener('blur', expectNews)
+    return () => { stopped = true; window.removeEventListener('blur', expectNews); clearTimeout(timer); for (const e of ['pointerdown', 'keydown'] as const) window.removeEventListener(e, touch) }
+  }, [id, expectNews])
   return { lesson, known, setKnown, problem, expectNews }
 }
 
@@ -66,9 +68,9 @@ function merge(old: Record<string, Known>, lesson: Open, done: NonNullable<Fetch
     if (out[question] && !out[question].waiting) continue
     const last = tries.at(-1)!
     const step = lesson.steps.find((s) => questionsOf(s).some((q) => q.id === question))
-    out[question] = { result: last.result, helped: tries.length > 1 || last.helped, over: last.result === 'right' || step?.kind !== 'try' }
+    out[question] = { result: last.result, helped: tries.length > 1 || last.helped, over: last.result === 'right' || step?.kind !== 'try' || step.rescue?.question?.id === question || step.question?.answer.type === 'explain' }
   }
-  for (const w of lesson.waiting) out[w.question] = { result: 'ungraded', helped: false, over: false, waiting: true }
+  for (const w of lesson.waiting) out[w.question] = { ...(out[w.question]?.unsent && { unsent: true }), result: 'ungraded', helped: false, over: false, waiting: true }
   return out
 }
 
@@ -105,25 +107,30 @@ function Sheet({ lesson, big }: { lesson: Open; big: boolean }) {
 function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; known: Record<string, Known>; setKnown: React.Dispatch<React.SetStateAction<Record<string, Known>>>; expectNews: () => void; big: boolean }) {
   const steps = lesson.steps
   // Coming back opens the first question that is still open.
-  const [at, setAt] = useState(() => { const answered = steps.map((s) => !!s.question && !!known[s.question.id!]); return answered.some(Boolean) ? Math.min(steps.length, answered.lastIndexOf(true) + 1) : 0 })
+  const [here, setHere] = useState(() => { const last = steps.findLastIndex((s) => !!s.question && !!known[s.question.id!]); return last < 0 ? steps[0]?.id : steps[last + 1]?.id })
+  // Kept by id, so a step the teacher adds earlier does not push the student off the one they are on.
+  const found = steps.findIndex((s) => s.id === here)
+  const at = found < 0 ? steps.length : found
   const [seen, setSeen] = useState<Set<string>>(new Set())
   const [unsaved, setUnsaved] = useState(0)
   const top = useRef<HTMLDivElement>(null)
   const moved = useRef(false)
-  const cue = lesson.cue
-  useEffect(() => { const i = cue?.step ? steps.findIndex((s) => s.id === cue.step) : -1; if (i >= 0) setAt(i) }, [cue?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Coming back to answers already given matters more than an old pointer from the teacher.
+  const oldCue = useRef(Object.keys(known).length ? lesson.cue?.id : undefined)
+  const cue = lesson.cue && lesson.cue.id !== oldCue.current ? lesson.cue : undefined
+  useEffect(() => { const i = cue?.step ? steps.findIndex((s) => s.id === cue.step) : -1; if (i >= 0) setHere(steps[i]!.id) }, [cue?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (moved.current) top.current?.focus({ preventScroll: false }) }, [at])
-  const go = (i: number) => { moved.current = true; setAt(i) }
+  const go = (i: number) => { moved.current = true; setHere(steps[i]?.id) }
 
   const save = (t: Try, step: Step) => {
     const own = questionsOf(step).find((q) => q.id === t.question)?.answer.type === 'explain'
-    const over = !own && (t.result === 'right' || step.kind !== 'try')
+    const over = !own && (t.result === 'right' || step.kind !== 'try' || t.question === step.rescue?.question?.id)
     setKnown((k) => ({ ...k, [t.question]: { result: t.result, helped: t.helped || t.hints > 0, over, ...(own && { waiting: true }) } }))
     const { result, ...sent } = t
     setUnsaved((n) => n + 1)
     insist(() => call<Answered>('answer', { lesson: lesson.id, ...sent })).then(() => setUnsaved((n) => n - 1), () => undefined)
     if (own) {
-      void say(`I answered "${lesson.title}" in my own words: ${String(t.response)}\n\n(ProfX lesson ${lesson.id}, question ${t.question})`)
+      void say(`I answered "${lesson.title}" in my own words: ${String(t.response)}\n\n(ProfX lesson ${lesson.id}, question ${t.question})`).then((ok) => { if (!ok) setKnown((k) => ({ ...k, [t.question]: { ...k[t.question]!, unsent: true } })) })
       expectNews()
     } else if (lesson.purpose !== 'exam') tell(`ProfX lesson ${lesson.id}: the student got question ${t.question} ${result}${t.confidence === 3 ? ', and was certain' : ''}.`)
   }
@@ -134,10 +141,11 @@ function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; know
     <main className={`lesson ${lesson.purpose}`} dir={direction(lesson)}>
       <div ref={top} tabIndex={-1} className="top">
         {at === 0 && !single && <header><h1>{lesson.title}</h1>{lesson.why && <Text className="why">{lesson.why}</Text>}</header>}
-        {cue?.say && (!cue.step || cue.step === step?.id) && <Text className="cue">{cue.say}</Text>}
+        <div role="status">{cue?.say && (!cue.step || cue.step === step?.id) && <Text className="cue">{cue.say}</Text>}</div>
       </div>
       {step
-        ? <StepView key={step.id} step={step} lesson={lesson} known={known} big={big} cue={cue && (!cue.step || cue.step === step.id) ? cue : undefined} onTry={(t) => save(t, step)} expectNews={expectNews}
+        ? <StepView key={JSON.stringify(step)} step={step} lesson={lesson} known={known} big={big} cue={cue && (!cue.step || cue.step === step.id) ? cue : undefined} onTry={(t) => save(t, step)}
+            onOver={(q) => setKnown((k) => ({ ...k, [q]: { result: k[q]?.result ?? 'wrong', helped: true, ...k[q], over: true } }))} expectNews={expectNews}
             onContinue={single ? undefined : () => { setSeen((s) => new Set(s).add(step.id!)); go(at + 1) }} />
         : lesson.complete ? <End lesson={lesson} known={known} expectNews={expectNews} /> : <Message text="The next part is on its way." wait />}
       {steps.length > 1 && <Progress steps={steps} at={at} known={known} seen={seen} exam={lesson.purpose === 'exam'} onGo={go} />}
@@ -152,7 +160,7 @@ function Unsaved({ count }: { count: number }) {
   return late ? <p className="quiet-text" role="status">Your last answer is not saved yet. You can keep going.</p> : null
 }
 
-function StepView({ step, lesson, known, big, cue, onTry, onContinue, expectNews }: { step: Step; lesson: Open; known: Record<string, Known>; big: boolean; cue: Open['cue']; onTry: (t: Try) => void; onContinue: (() => void) | undefined; expectNews: () => void }) {
+function StepView({ step, lesson, known, big, cue, onTry, onOver, onContinue, expectNews }: { step: Step; lesson: Open; known: Record<string, Known>; big: boolean; cue: Open['cue']; onTry: (t: Try) => void; onOver: (question: string) => void; onContinue: (() => void) | undefined; expectNews: () => void }) {
   const [looked, setLooked] = useState(!step.visual)
   const [read, setRead] = useState(!step.lines.length)
   const [rescued, setRescued] = useState(false)
@@ -162,6 +170,9 @@ function StepView({ step, lesson, known, big, cue, onTry, onContinue, expectNews
   const exam = lesson.purpose === 'exam'
   const settled = !q || !!k?.over || !!k?.waiting || (exam && !!k)
   const rescue = rescued ? step.rescue : undefined
+  // One question at a time: the first one waits while the easier one is open.
+  const other = rescue?.question && known[rescue.question.id!]
+  const easier = !!rescue?.question && !other?.over && !other?.waiting
   const main = settled && looked && read
   const wide = step.visual && q && !['compare', 'timeline', 'map', 'page'].includes(step.visual.type)
 
@@ -176,11 +187,11 @@ function StepView({ step, lesson, known, big, cue, onTry, onContinue, expectNews
         <section className="rescue">
           <Text className="say">{rescue.say}</Text>
           {rescue.visual && <VisualView visual={rescue.visual} onDone={() => undefined} lesson={lesson.id} big={big} saved={false} />}
-          {rescue.question && <QuestionView q={rescue.question} kind="predict" known={known[rescue.question.id!]} exam={false} helped onTry={onTry} />}
-          <p className="back-to">Now the first question again.</p>
+          {rescue.question && <QuestionView q={rescue.question} kind="predict" known={known[rescue.question.id!]} exam={false} helped onTry={onTry} onOver={() => onOver(rescue.question!.id!)} />}
+          {!easier && <p className="back-to">Now the first question again.</p>}
         </section>
       )}
-      {q && <QuestionView q={q} kind={step.kind} known={k} exam={exam} helped={rescued} onTry={onTry} onStuck={step.rescue && !rescued ? () => setRescued(true) : undefined} />}
+      {q && <div hidden={easier}><QuestionView q={q} kind={step.kind} known={k} exam={exam} helped={rescued} onTry={onTry} onOver={() => onOver(q.id!)} onStuck={step.rescue && !rescued ? () => setRescued(true) : undefined} /></div>}
       <Sources list={[...step.sources, ...(settled ? (q?.sources ?? []) : [])]} lesson={lesson.id} />
       <div className="foot">
         {!exam && step.visual?.type !== 'map' && <More step={step} lesson={lesson} expectNews={expectNews} />}
@@ -276,7 +287,8 @@ function Progress({ steps, at, known, seen, exam, onGo }: { steps: Step[]; at: n
 /** Says plainly what was shown and what was not, and hands over to the teacher. */
 function End({ lesson, known, expectNews }: { lesson: Open; known: Record<string, Known>; expectNews: () => void }) {
   const [copy, setCopy] = useState<string>()
-  const asked = lesson.steps.filter((s) => s.question)
+  // A first guess is there to wake up the topic. It is not counted.
+  const asked = lesson.steps.filter((s) => s.question && s.kind !== 'predict')
   const of = (...m: Mark[]) => asked.filter((s) => m.includes(markOf(s, known, new Set(), false)))
   const [alone, again, sent] = [of('alone'), of('helped', 'missed', 'open'), of('saved')]
   const next = async () => {

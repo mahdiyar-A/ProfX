@@ -64,12 +64,59 @@ test('a whole lesson, with mistakes, ends with an honest result the teacher also
   await expect(app.getByText('Your teacher reads it')).toBeVisible()
   expect((await messages(page)).at(-1)).toContain('loss means the queue is full')
   await button(app, 'Continue').click()
-  await expect(app.getByRole('heading', { level: 1 })).toHaveText('0 of 4 on your own')
+  await expect(app.getByRole('heading', { level: 1 })).toHaveText('0 of 3 on your own')
   await button(app, 'What next?').click()
   expect((await messages(page)).at(-1)).toContain('What should I do next?')
 
   const plan = await ask(page, 'next_step', { intent: 'teach', course: 'Test' })
   expect(plan).toMatch(/mixes up loss and success/)
+})
+
+const teach = async (page: Page, change: object) => ask(page, 'change_lesson', { lesson: await page.evaluate(() => (window as any).result.structuredContent.lesson as string), ...change })
+
+test('there is always a way forward, also after giving up', async ({ page }) => {
+  const app = await open(page, 'full')
+  await button(app, 'Step 4, not done').click()
+  await app.getByText('It doubles').click()
+  await button(app, 'Check').click()
+  await button(app, 'Show it another way').click()
+  await app.locator('.rescue').getByRole('textbox').fill('more')
+  await page.keyboard.press('Enter')
+  await expect(app.getByText('Now the first question again.')).toBeVisible()
+  for (const wrong of ['It stays the same', 'It doubles']) {
+    await button(app, /try again/i).click()
+    await app.getByText(wrong).click()
+    await button(app, 'Check').click()
+  }
+  await expect(app.locator('.verdict').last()).toContainText('A loss is read as a sign')
+  await button(app, 'Continue').click()
+  await expect(app.getByText('On your own.')).toBeVisible()
+})
+
+test('leaving and coming back does not turn a second try into a first one', async ({ page }) => {
+  const app = await open(page, 'full')
+  await button(app, 'Step 4, not done').click()
+  await app.getByText('It doubles').click()
+  await button(app, 'Check').click()
+  await button(app, /^Step 1/).click()
+  await button(app, /^Step 4/).click()
+  await app.getByText('It halves').click()
+  await button(app, 'Check').click()
+  await expect(button(app, 'Step 4, right with help')).toBeVisible()
+})
+
+test('the teacher can change the lesson without disturbing the student', async ({ page }) => {
+  test.slow()
+  const app = await open(page, 'full')
+  await button(app, 'Step 5, not done').click()
+  await app.getByRole('textbox').fill('12')
+  const first = await page.evaluate(() => /\[(\w+)\] predict/.exec((window as any).result.content[0].text)![1])
+  await teach(page, { after: first, add: [{ kind: 'explain', say: 'One more thought.' }] })
+  await expect(app.getByText('6 of 7')).toBeVisible({ timeout: 15_000 })
+  await expect(app.getByRole('textbox')).toHaveValue('12')
+  await teach(page, { cue: { step: first, say: 'Look at this one again.' } })
+  await expect(app.getByRole('status').getByText('Look at this one again.')).toBeVisible({ timeout: 15_000 })
+  await expect(app.getByText('What should the sender do next?')).toBeVisible()
 })
 
 test('coming back opens where the student stopped', async ({ page }) => {

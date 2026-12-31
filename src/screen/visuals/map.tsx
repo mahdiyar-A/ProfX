@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { VisualOf } from '../../shared/lesson.ts'
 import { fullscreen, say } from '../host.ts'
 import { edgePath, layout } from '../layout.ts'
@@ -32,9 +32,9 @@ export function MapView({ v: given, onDone, big, saved }: VisualProps<MapVisual>
   // Three narrow boxes fit side by side on a phone without shrinking the words.
   const small = width < 540
   const NODE = useMemo(() => (small ? { w: 104, h: 52 } : { w: 164, h: 48 }), [small])
-  const [view, setView] = useState({ x: 0, y: 0, zoom: 1 })
+  const [zoom, setZoom] = useState(1)
   const [sent, setSent] = useState<string>()
-  const drag = useRef<{ x: number; y: number } | undefined>(undefined)
+  const pane = useRef<HTMLDivElement>(null)
   useEffect(onDone, [onDone])
 
   const all = useMemo(() => layout(v.ideas.map((i) => ({ id: i.id, ...NODE })), v.links, 'TB', { ranks: 40, nodes: 16 }), [v, NODE])
@@ -42,18 +42,20 @@ export function MapView({ v: given, onDone, big, saved }: VisualProps<MapVisual>
   const whole = big || width / all.width >= 0.9
   const part = useMemo(() => (whole ? v : around(v, chosen)), [v, whole, chosen])
   const drawn = useMemo(() => (whole ? all : layout(part.ideas.map((i) => ({ id: i.id, ...NODE })), part.links, 'TB', { ranks: 40, nodes: small ? 6 : 12 })), [whole, all, part, NODE, small])
-  const scale = big ? Math.max(0.55, Math.min(1, width / drawn.width)) : Math.min(1, width / drawn.width)
+  const scale = big ? Math.max(0.9, Math.min(1, width / drawn.width)) * zoom : Math.min(1, width / drawn.width)
+  // The full map is bigger than the window, so the chosen idea is brought to the middle.
+  useLayoutEffect(() => {
+    const [box, n] = [pane.current, drawn.nodes[chosen]]
+    if (big && box && n) box.scrollTo({ left: n.x * scale - box.clientWidth / 2, top: n.y * scale - box.clientHeight / 2 })
+  }, [big, chosen, scale, drawn])
   const idea = v.ideas.find((i) => i.id === chosen)!
   const next = (step: number) => { const i = v.path?.indexOf(chosen) ?? -1; return v.path?.[i + step] }
   const linked = (l: { from: string; to: string }) => l.from === chosen || l.to === chosen
 
   return (
     <div ref={ref} className={big ? 'map big' : 'map'}>
-      <div className="map-window"
-        onPointerDown={(e) => { if (big) drag.current = { x: e.clientX - view.x, y: e.clientY - view.y } }}
-        onPointerMove={(e) => { if (drag.current && e.buttons) setView((s) => ({ ...s, x: e.clientX - drag.current!.x, y: e.clientY - drag.current!.y })) }}
-        onPointerUp={() => { drag.current = undefined }}>
-        <svg viewBox={`0 0 ${drawn.width} ${drawn.height}`} width={drawn.width * scale} height={drawn.height * scale} style={big ? { transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` } : undefined} role="group" aria-label="Map of ideas. Arrows go from an idea to what builds on it.">
+      <div ref={pane} className="map-window" onPointerMove={(e) => { if (big && e.buttons && e.pointerType === 'mouse') e.currentTarget.scrollBy(-e.movementX, -e.movementY) }}>
+        <svg viewBox={`0 0 ${drawn.width} ${drawn.height}`} width={drawn.width * scale} height={drawn.height * scale} role="group" aria-label="Map of ideas. Arrows go from an idea to what builds on it.">
           <defs><marker id="map-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path className="tip" d="M0 0L8 4L0 8z" /></marker></defs>
           {drawn.edges.map((e, i) => <path key={i} className={linked(e) ? 'link near' : 'link'} d={edgePath(e.points)} markerEnd="url(#map-tip)" />)}
           {part.ideas.map((i) => {
@@ -83,9 +85,9 @@ export function MapView({ v: given, onDone, big, saved }: VisualProps<MapVisual>
           {next(-1) && <button className="quiet" onClick={() => setChosen(next(-1)!)}>Previous on path</button>}
           {next(1) && <button className="quiet" onClick={() => setChosen(next(1)!)}>Next on path</button>}
           {big ? <>
-            <button className="quiet" aria-label="Zoom in" onClick={() => setView((s) => ({ ...s, zoom: Math.min(2.5, s.zoom * 1.25) }))}>+</button>
-            <button className="quiet" aria-label="Zoom out" onClick={() => setView((s) => ({ ...s, zoom: Math.max(0.4, s.zoom / 1.25) }))}>−</button>
-            <button className="quiet" onClick={() => { setView({ x: 0, y: 0, zoom: 1 }); void fullscreen(false) }}>Close map</button>
+            <button className="quiet" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(2, z * 1.25))}>+</button>
+            <button className="quiet" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.4, z / 1.25))}>−</button>
+            <button className="quiet" onClick={() => { setZoom(1); void fullscreen(false) }}>Close map</button>
           </> : !whole && <button className="quiet" onClick={() => void fullscreen(true)}>Whole map</button>}
         </div>
       </div>

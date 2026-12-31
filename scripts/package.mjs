@@ -1,0 +1,38 @@
+/**
+ * Puts the built server into the plugin and makes the files people install.
+ *   npm run package                         plugin and desktop extension that run on this computer
+ *   npm run package -- https://host/mcp     also a plugin that uses the hosted server, for chats in the browser and on phones
+ */
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { zipSync } from 'fflate'
+
+const files = (dir) => readdirSync(dir, { withFileTypes: true, recursive: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name))
+const pack = (dir, change = {}) => Object.fromEntries(files(dir).map((f) => [relative(dir, f).replaceAll('\\', '/'), readFileSync(f)]).concat(Object.entries(change).map(([name, text]) => [name, Buffer.from(text)])))
+const json = (value) => `${JSON.stringify(value, null, 2)}\n`
+
+rmSync('plugin/server', { recursive: true, force: true })
+mkdirSync('plugin/server/screens', { recursive: true })
+cpSync('dist/profx.js', 'plugin/server/profx.js')
+cpSync('dist/screens', 'plugin/server/screens', { recursive: true })
+// The server is an ES module, wherever it is unpacked.
+writeFileSync('plugin/server/package.json', json({ type: 'module' }))
+
+const about = JSON.parse(readFileSync('plugin/.claude-plugin/plugin.json', 'utf8'))
+mkdirSync('release', { recursive: true })
+writeFileSync('release/profx-plugin.zip', zipSync(pack('plugin')))
+
+const extension = {
+  manifest_version: '0.3', name: about.name, display_name: 'ProfX', version: about.version, description: about.description, author: about.author, license: about.license,
+  server: { type: 'node', entry_point: 'server/profx.js', mcp_config: { command: 'node', args: ['${__dirname}/server/profx.js', '--stdio'], env: {} } },
+  compatibility: { runtimes: { node: '>=22.13.0' } },
+}
+const server = Object.fromEntries(Object.entries(pack('plugin')).filter(([name]) => name.startsWith('server/')))
+writeFileSync('release/profx.mcpb', zipSync({ 'manifest.json': Buffer.from(json(extension)), ...server }))
+
+const url = process.argv[2]
+if (url) {
+  const hosted = Object.fromEntries(Object.entries(pack('plugin', { '.mcp.json': json({ mcpServers: { profx: { type: 'http', url } } }) })).filter(([name]) => !name.startsWith('server/')))
+  writeFileSync('release/profx-plugin-hosted.zip', zipSync(hosted))
+}
+console.log(readdirSync('release').map((f) => `release/${f}`).join('\n'))

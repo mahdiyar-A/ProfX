@@ -1,5 +1,5 @@
 /** One question from first look to the reason behind the answer. Holds the rules for hints, second tries and the way out. */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Question, Step } from '../shared/lesson.ts'
 import { score, type Result } from '../shared/score.ts'
 import { AnswerView, answerText, finished, Slot } from './answers.tsx'
@@ -8,7 +8,7 @@ import { rich, Text } from './text.tsx'
 export type Confidence = 1 | 2 | 3
 export type Try = { attempt: string; question: string; response: unknown; confidence?: Confidence; hints: number; helped: boolean; result: Result }
 /** What is known about a question, from this visit or an earlier one. */
-export type Known = { result: Result; helped: boolean; over: boolean; waiting?: boolean }
+export type Known = { result: Result; helped: boolean; over: boolean; waiting?: boolean; unsent?: boolean }
 
 const SURE: [Confidence, string][] = [[1, 'Guessing'], [2, 'Fairly sure'], [3, 'Certain']]
 const TITLE = { right: 'Right.', partly: 'Partly right.', wrong: 'Not yet.', ungraded: '' }
@@ -21,10 +21,12 @@ type Props = {
   exam: boolean
   helped: boolean
   onTry: (t: Try) => void
+  /** The question is finished here, also when the student gave up on it. */
+  onOver: () => void
   onStuck?: (() => void) | undefined
 }
 
-export function QuestionView({ q, kind, known, exam, helped, onTry, onStuck }: Props) {
+export function QuestionView({ q, kind, known, exam, helped, onTry, onOver, onStuck }: Props) {
   const [value, setValue] = useState<unknown>()
   const [hints, setHints] = useState(0)
   const [tries, setTries] = useState<Try[]>([])
@@ -38,15 +40,21 @@ export function QuestionView({ q, kind, known, exam, helped, onTry, onStuck }: P
   const again = kind === 'try' && !exam
   const over = shown || known?.over || (!!last && (last.result === 'right' || !again || tries.length >= 3))
   const locked = checked || over
+  useEffect(() => { if (over && !known?.over && !own) onOver() }, [over]) // eslint-disable-line react-hooks/exhaustive-deps
+  const feedback = useRef<HTMLDivElement>(null)
+  // The pressed button is gone after checking, so a keyboard user continues from the answer.
+  useEffect(() => { if (tries.length) feedback.current?.focus({ preventScroll: true }) }, [tries.length])
   const reveal = over && !exam && !own
   const mark = last && !own ? score(q, last.response) : undefined
+  // Next to a right answer in a slot, the answer again is noise.
+  const corrected = reveal && mark?.result !== 'right'
   const ready = finished(a, value)
 
   const check = (confidence?: Confidence) => {
     const m = own ? { result: 'ungraded' as const, say: undefined } : score(q, value)
     if (!own && m.result === 'ungraded') return setNote(m.say ?? 'Finish your answer first.')
     setNote('')
-    const t: Try = { attempt: crypto.randomUUID(), question: q.id!, response: value, hints, helped: helped || tries.length > 0, result: m.result, ...(confidence && { confidence }) }
+    const t: Try = { attempt: crypto.randomUUID(), question: q.id!, response: value, hints, helped: helped || tries.length > 0 || !!known, result: m.result, ...(confidence && { confidence }) }
     setTries((all) => [...all, t])
     setChecked(true)
     onTry(t)
@@ -58,15 +66,15 @@ export function QuestionView({ q, kind, known, exam, helped, onTry, onStuck }: P
   return (
     <section className="question">
       <div className="ask" dir="auto">
-        {inline ? <>{rich(head!)}<Slot q={q} value={value} set={setValue} locked={locked} reveal={reveal} enter={() => (asksSure ? undefined : check())} numeric={false} />{rich(tail.join('…'))}</> : rich(q.ask)}
+        {inline ? <>{rich(head!)}<Slot q={q} value={value} set={setValue} locked={locked} reveal={corrected} enter={() => (asksSure ? undefined : check())} numeric={false} />{rich(tail.join('…'))}</> : rich(q.ask)}
       </div>
-      <AnswerView q={q} a={a} value={value} set={(v) => { setValue(v); setNote('') }} locked={locked} reveal={reveal} enter={() => { if (!asksSure) check() }} />
+      <AnswerView q={q} a={a} value={value} set={(v) => { setValue(v); setNote('') }} locked={locked} reveal={a.type === 'number' || a.type === 'blank' ? corrected : reveal} enter={() => { if (!asksSure) check() }} />
       {hints > 0 && !over && <ol className="hints" aria-live="polite">{q.hints.slice(0, hints).map((h, i) => <Text key={i} as="li">{h}</Text>)}</ol>}
       {note && <p className="note" role="alert">{note}</p>}
 
-      <div className="feedback" aria-live="polite">
+      <div ref={feedback} tabIndex={-1} className="feedback" aria-live="polite">
         {exam && (last || known) && <p className="quiet-text">Saved. You see how it went at the end.</p>}
-        {!exam && own && (last || known?.waiting) && !known?.over && <p>Sent. Your teacher reads it in the chat and replies there.</p>}
+        {!exam && own && (last || known?.waiting) && !known?.over && <p>{known?.unsent ? 'Now say in the chat: check my answer.' : 'Sent. Your teacher reads it in the chat and replies there.'}</p>}
         {!exam && own && known?.over && <Verdict result={known.result}><Text>{q.because}</Text></Verdict>}
         {!exam && !own && over && (
           <Verdict result={shown ? 'ungraded' : (mark?.result ?? known!.result)}>

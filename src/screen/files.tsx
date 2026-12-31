@@ -20,20 +20,23 @@ const PROBLEM: Partial<Record<Warning, string>> = {
   unreadable: 'This file is locked, damaged or of a type that cannot be read.',
   too_large: 'This file is too large.',
 }
+const MOST = 40
 const PICTURES = { pages: 60, bytes: 5_000_000, width: 900 }
 
-/** Pages go over in parts, because chats limit the size of one message. */
+/** A whole textbook is too big for one message with the place of every line, so it goes without. The words stay. */
 async function send(upload: string, course: string, file: ReadFile): Promise<Saved> {
-  return insist(() => call<Saved>('save_pages', { upload, course, file }), 3)
+  const light = JSON.stringify(file.pages).length > 3_000_000 ? { ...file, pages: file.pages.map((p) => ({ ...p, lines: [] })) } : file
+  return insist(() => call<Saved>('save_pages', { upload, course, file: light }), 3)
 }
 
 /** Small pictures of the pages, so a lesson can show the real page. Nice to have: a failure here changes nothing. */
-async function sendPictures(upload: string, saved: Saved, bytes: Uint8Array): Promise<void> {
+async function sendPictures(upload: string, saved: Saved, file: File, stopped: () => boolean): Promise<void> {
+  const bytes = new Uint8Array(await file.arrayBuffer())
   const task = pdf.getDocument({ data: bytes, useWorkerFetch: false })
   try {
     const doc = await task.promise
     let sent = 0
-    for (let n = 1; n <= Math.min(doc.numPages, PICTURES.pages) && sent < PICTURES.bytes; n++) {
+    for (let n = 1; n <= Math.min(doc.numPages, PICTURES.pages) && sent < PICTURES.bytes && !stopped(); n++) {
       const page = await doc.getPage(n)
       const canvas = document.createElement('canvas')
       const viewport = page.getViewport({ scale: PICTURES.width / page.getViewport({ scale: 1 }).width })
@@ -56,30 +59,34 @@ function Files({ upload, course }: { upload: string; course: string }) {
   const [told, setTold] = useState<string>()
   const [asking, setAsking] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  const deleted = useRef(false)
   const update = (key: string, change: Partial<Row>) => setRows((all) => all.map((r) => (r.key === key ? { ...r, ...change } : r)))
 
   const take = async (list: File[]) => {
-    if (busy || !list.length) return
+    if (!list.length) return
+    if (busy) return setTold('Those were not added. Wait until the first files are read, then add them again.')
+    setTold(list.length > MOST ? `Only ${MOST} at a time. ${list.length - MOST} were not added, so add them next.` : undefined)
+    deleted.current = false
     setBusy(true)
-    const jobs = list.slice(0, 40).map((file) => ({ file, key: crypto.randomUUID() }))
+    const jobs = list.slice(0, MOST).map((file) => ({ file, key: crypto.randomUUID() }))
     setRows((all) => [...all, ...jobs.map((j) => ({ key: j.key, name: j.file.name, state: 'waiting' as const, text: 'Waiting' }))])
     const pictures: (() => Promise<void>)[] = []
     for (const { file, key } of jobs) {
       update(key, { state: 'reading', text: 'Reading' })
       try {
         const bytes = file.size > LIMITS.bytes ? new Uint8Array() : new Uint8Array(await file.arrayBuffer())
-        const result: ReadFile = file.size > LIMITS.bytes ? { name: file.name, kind: 'other', pages: [], warnings: ['too_large'] } : await readFile(file.name, bytes.slice(), pdf as unknown as PdfLib)
+        const result: ReadFile = file.size > LIMITS.bytes ? { name: file.name, kind: 'other', pages: [], warnings: ['too_large'] } : await readFile(file.name, bytes, pdf as unknown as PdfLib)
         const problem = result.warnings.map((w) => PROBLEM[w]).find(Boolean)
         if (problem || !result.pages.length) { update(key, { state: 'problem', text: problem ?? 'No words were found in this file.' }); continue }
         const saved = await send(upload, course, result)
         update(key, { state: 'saved', text: saved.note ?? `${saved.pages} page${saved.pages === 1 ? '' : 's'}` })
-        if (result.kind === 'pdf' && !saved.note) pictures.push(() => sendPictures(upload, saved, bytes))
+        if (result.kind === 'pdf' && !saved.note) pictures.push(() => sendPictures(upload, saved, file, () => deleted.current))
       } catch (error) {
         update(key, { state: 'problem', text: error instanceof Error && error.message.length < 160 ? error.message : 'This file could not be saved. Try it again.' })
       }
     }
     setBusy(false)
-    for (const p of pictures) await p().catch(() => undefined)
+    for (const p of pictures) if (!deleted.current) await p().catch(() => undefined)
   }
 
   const saved = rows.filter((r) => r.state === 'saved')
@@ -88,6 +95,7 @@ function Files({ upload, course }: { upload: string; course: string }) {
     setTold((await say(words)) ? 'Your teacher is reading. Continue in the chat.' : `Say this in the chat: ${words}`)
   }
   const forget = async () => {
+    deleted.current = true
     try { await call('delete_everything', { upload, sure: true }); setRows([]); setTold('Everything ProfX saved about you is deleted.') } catch { setTold('That did not work. Try again in a moment.') }
     setAsking(false)
   }
@@ -105,7 +113,7 @@ function Files({ upload, course }: { upload: string; course: string }) {
       <div className="foot">
         {asking
           ? <div className="more-open"><p>Delete every file, lesson, note and result? This cannot be undone.</p><button className="soft" onClick={forget}>Delete everything</button><button className="quiet" onClick={() => setAsking(false)}>Keep it</button></div>
-          : <button className="quiet" onClick={() => setAsking(true)}>Delete my data</button>}
+          : <button className="quiet" disabled={busy} onClick={() => setAsking(true)}>Delete my data</button>}
         {saved.length > 0 && !busy && !asking && <button className="main" onClick={start}>Start learning</button>}
       </div>
     </main>
