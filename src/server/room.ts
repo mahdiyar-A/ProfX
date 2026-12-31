@@ -5,7 +5,8 @@ import type { Page, ReadFile } from '../shared/material.ts'
 import { guessable, score, type Mark } from '../shared/score.ts'
 import { decide, INTENTS, minutesLeft, nextIdea, planPath, rescue, waiting, type Intent, type Move, type MoveKind, type Situation } from './brain.ts'
 import { plain } from '../shared/words.ts'
-import { digest, fold, type Digest } from './digest.ts'
+import { digest, fold, guessRole, type Digest } from './digest.ts'
+import { daysTo, examLines, forSheet, isAbout, planToday, strength, withFindings, type Finding, type FindingInput, type Findings } from './findings.ts'
 import { checkQuote, IdeaInput, keyOf, mergeIdeas, type Idea } from './ideas.ts'
 import { Conflict, type Doc, type Kind, type Store } from './store.ts'
 import { alone, calibration, falseConfidence, patterns, stateOf, type Attempt, type IdeaState } from './student.ts'
@@ -52,7 +53,7 @@ const CODE = /^profx(-[2-9a-hjkmnp-tv-z]{5}){4}$/
 /** The store never sees the code itself, so a leaked database does not open anyone's progress. */
 const ownerOf = (code: string) => createHash('sha256').update(code).digest('hex').slice(0, 40)
 
-const LIMIT = { files: 80, ideas: 400, lessons: 400, lesson: 600_000, steps: 60, attempts: 5000, attemptsPerLesson: 300, lessonBytes: 60_000_000, notes: 500, bytes: 60_000_000, imageBytes: 400_000 }
+const LIMIT = { files: 80, ideas: 400, lessons: 400, lesson: 600_000, steps: 60, attempts: 5000, attemptsPerLesson: 300, lessonBytes: 60_000_000, notes: 500, findings: 60, bytes: 60_000_000, imageBytes: 400_000 }
 export const SHARED = '*'
 
 /** A visual says what kind of thing is being taught, when the teacher did not. */
@@ -60,6 +61,15 @@ const SHOWS: Record<string, IdeaKind> = { plot: 'formula', code: 'code', cells: 
 function kindOf(steps: unknown[]): IdeaKind | undefined {
   for (const s of steps as { visual?: { type?: string } }[]) if (s?.visual?.type && SHOWS[s.visual.type]) return SHOWS[s.visual.type]
   return undefined
+}
+
+/** The saved file a source points at, if it is one. A page address never is. */
+function namedFile(where: string, files: readonly ReadFile[]): ReadFile | undefined {
+  if (/^https?:/i.test(where)) return undefined
+  const low = (s: string) => s.toLowerCase()
+  const bare = low(where.split(/[,;:(]|\s+p(?:age|\.)?\s*\d/i)[0]!).trim()
+  const stem = (s: string) => low(s).replace(/\.[a-z0-9]{1,5}$/, '')
+  return files.find((f) => /\.\w+$/.test(f.name) && low(where).includes(low(f.name))) ?? files.find((f) => low(f.name) === bare || stem(f.name) === bare)
 }
 
 /** Sure and wrong costs the student most, because nothing makes them look again. */
@@ -173,8 +183,8 @@ export class Room {
   /** The spelling already in use, because another chat may write "cpsc441" for "CPSC 441". */
   async courseName(name: string): Promise<string> {
     const same = (s: string) => keyOf(s).replaceAll('-', '')
-    const [files, ideas] = await Promise.all([this.files(), this.ideas()])
-    const used = [...files.map((f) => f.course), ...ideas.flatMap((i) => i.courses)]
+    const [files, ideas, found] = await Promise.all([this.files(), this.ideas(), this.store.sizes(this.owner, 'findings')])
+    const used = [...files.map((f) => f.course), ...ideas.flatMap((i) => i.courses), ...found.map((f) => f.id)]
     return used.find((c) => c === name) ?? used.find((c) => same(c) === same(name)) ?? name
   }
   /** Files for this course, and those saved without naming one. */
@@ -261,7 +271,18 @@ export class Room {
 
   async ideas(course?: string): Promise<Idea[]> {
     const all = await this.values<Idea>('idea')
-    return (course ? all.filter((i) => i.courses.includes(course)) : all).sort((a, b) => b.importance.score - a.importance.score)
+    const here = course ? all.filter((i) => i.courses.includes(course)).map((i) => ({ ...i, importance: i.byCourse?.[course] ?? i.importance })) : all
+    return here.sort((a, b) => b.importance.score - a.importance.score)
+  }
+  /** The same ideas, with what was found about this course's exam. Only for reading: saving ranks them again from the files. */
+  private async weighed(course?: string): Promise<Idea[]> {
+    const ideas = await this.ideas(course)
+    return course ? withFindings(ideas, (await this.findings(course)).items) : ideas
+  }
+  /** This course's ideas as weighed for it, then the ones from other courses. */
+  private async everyIdea(course?: string): Promise<Idea[]> {
+    const here = await this.weighed(course)
+    return course ? [...here, ...(await this.ideas()).filter((i) => !i.courses.includes(course))] : here
   }
   attempts(): Promise<Attempt[]> {
     return (this.#attempts ??= this.values<Attempt>('attempt'))
@@ -275,6 +296,59 @@ export class Room {
     const before = new Map(old.map((i) => [i.id, JSON.stringify(i)]))
     for (const idea of merged.ideas) if (before.get(idea.id) !== JSON.stringify(idea)) await this.store.put(this.owner, 'idea', idea.id, idea, 'any')
     return { ideas: merged.ideas.filter((i) => i.courses.includes(course)), notes: merged.notes }
+  }
+
+  // -------------------------------------------------------------- the exam
+
+  async findings(course: string): Promise<Findings> {
+    return (await this.store.get<Findings>(this.owner, 'findings', course))?.value ?? { items: [] }
+  }
+
+  /** Saves what a search or the student brought. An empty search is kept too. */
+  async saveFindings(course: string, searched: boolean, incoming: FindingInput[]): Promise<{ saved: number; notes: string[] }> {
+    if ((await this.store.size(this.owner)) > LIMIT.bytes) throw new Problem('The space for this student is full. Remove some files first.')
+    const notes: string[] = []
+    const { files, relayed } = incoming.length ? await this.material() : { files: [], relayed: new Set<string>() }
+    const ideas = await this.ideas(course)
+    const fresh = new Map<string, Finding>()
+    for (const f of incoming) {
+      const saved = { ...f }
+      const file = namedFile(f.where, files)
+      if (file) {
+        const asked = Number(/\b(?:p|pp|pages?)\b\.?\s*(\d+)/i.exec(f.where)?.[1])
+        const page = file.pages.find((p) => p.n === asked) ?? file.pages[0]
+        const found = checkQuote({ file: file.name, page: page?.n ?? 1, text: f.says }, files, relayed)
+        if (!found.ok) {
+          notes.push(`"${f.says.slice(0, 80)}" was not saved: ${found.why}.`)
+          continue
+        }
+        saved.says = found.source.text
+        saved.where = `${file.name}, page ${found.source.page}`
+      }
+      if (f.idea && !ideas.some((i) => isAbout(i, f.idea!))) notes.push(`"${f.idea}" is not on the map of this course yet. It counts once you add it with save_ideas.`)
+      const id = createHash('sha256').update(JSON.stringify([keyOf(f.idea ?? ''), plain(saved.says), plain(saved.where)])).digest('hex').slice(0, 24)
+      fresh.set(id, { ...saved, id, course, at: this.now() })
+    }
+    await this.store.put(this.owner, 'findings', course, { items: [] }, 'new').catch((e: unknown) => { if (!(e instanceof Conflict)) throw e })
+    await this.change<Findings>('findings', course, (old) => ({
+      ...old, ...((searched || !incoming.length) && { looked: this.now() }),
+      // When it is full, the weakest and oldest make room.
+      items: [...fresh.values(), ...old.items.filter((f) => !fresh.has(f.id))].sort((a, b) => strength(b) - strength(a) || b.at.localeCompare(a.at)).slice(0, LIMIT.findings),
+    }))
+    return { saved: fresh.size, notes: [...new Set(notes)] }
+  }
+
+  /** What may be said about the exam of this course. */
+  async exam(course: string): Promise<string[]> {
+    const [ideas, known, files] = await Promise.all([this.weighed(course), this.findings(course), this.filesFor(course)])
+    let pastExams = false
+    for (const f of files) pastExams ||= guessRole({ ...f, pages: await this.pages(f) }) === 'past exam'
+    return examLines(ideas, known, pastExams)
+  }
+
+  /** What is most worth its space on a cheat sheet. */
+  async sheet(course?: string) {
+    return forSheet(await this.weighed(course), await this.attempts(), this.now())
   }
 
   /** Files no idea on the map points at, so a plan never looks complete when it is not. */
@@ -294,7 +368,7 @@ export class Room {
   async next(ask: { intent: Intent; noticed?: SituationName[]; graded?: Situation['graded']; minutes?: number; deadline?: string; topic?: string; idea?: string; course?: string; hasMaterial?: boolean; justAnswered?: boolean; lesson?: string; kind?: IdeaKind; /** Only look: nobody acts on this move, so it does not count as made. */ peek?: boolean }): Promise<Move> {
     const said = ask.lesson ? (await this.lesson(ask.lesson)).lesson : undefined
     const course = ask.course ?? said?.course
-    const [student, every, attempts, files, own] = await Promise.all([this.remember(ask, course), this.ideas(), this.attempts(), this.files(), this.filesFor(course)])
+    const [student, every, attempts, files, own] = await Promise.all([this.remember(ask, course), this.everyIdea(course), this.attempts(), this.files(), this.filesFor(course)])
     const { level } = await this.about(course)
     const recent = student.recent.filter((m) => Date.parse(m.at) > Date.parse(this.now()) - SITTING)
     const wanted = ask.idea ?? ask.topic
@@ -383,11 +457,13 @@ export class Room {
   }
 
   async plan(course?: string) {
-    const [ideas, attempts, student] = await Promise.all([this.ideas(course), this.attempts(), this.student()])
-    const have = minutesLeft({ ...this.time(student, course), now: this.now() })
+    const [ideas, attempts, student] = await Promise.all([this.weighed(course), this.attempts(), this.student()])
+    const time = this.time(student, course)
+    const have = minutesLeft({ ...time, now: this.now() })
     const plan = planPath(ideas, attempts, this.now(), Number.isFinite(have) ? have : undefined)
     const name = (id: string) => ideas.find((i) => i.id === id)?.name ?? id
-    return { path: plan.path.map(name), leftOut: plan.leftOut.map((l) => ({ idea: name(l.idea), why: l.why })), minutes: plan.minutes, ...(Number.isFinite(have) && { have: Math.round(have) }) }
+    const today = time.deadline ? planToday(ideas, attempts, this.now(), daysTo(time.deadline, this.now()), time.minutes) : []
+    return { ...(today.length && { today: today.map(name) }), path: plan.path.map(name), leftOut: plan.leftOut.map((l) => ({ idea: name(l.idea), why: l.why })), minutes: plan.minutes, ...(Number.isFinite(have) && { have: Math.round(have) }) }
   }
 
   // -------------------------------------------------------------- lessons
@@ -695,7 +771,7 @@ export class Room {
       for (const n of notes.slice(-40)) steps.push({ kind: 'recap', say: n.text.slice(0, 1500), title: ideas.find((i) => i.id === n.idea)?.name, sources: n.source ? [n.source] : [] })
     } else {
       const scope = what === 'progress' ? undefined : course
-      const [ideas, progress, plan, attempts] = await Promise.all([this.ideas(scope), this.progress(scope), this.plan(scope), this.attempts()])
+      const [ideas, progress, plan, attempts] = await Promise.all([this.weighed(scope), this.progress(scope), this.plan(scope), this.attempts()])
       const { 3: certain, 1: guess } = calibration(attempts)
       if (ideas.length < 2) throw new Problem('The map needs at least two ideas. Read the material or outline the subject, then call save_ideas.')
       const shown = ideas.slice(0, 60)

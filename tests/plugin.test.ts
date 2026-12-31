@@ -4,7 +4,7 @@ import { INTENTS } from '../src/server/brain.ts'
 
 const skills = readdirSync('plugin/skills').map((name) => ({ name, text: readFileSync(`plugin/skills/${name}/SKILL.md`, 'utf8') }))
 const commands = readdirSync('plugin/commands').map((f) => ({ name: f.replace('.md', ''), text: readFileSync(`plugin/commands/${f}`, 'utf8') }))
-const code = ['src/server/tools.ts', 'src/shared/lesson.ts', 'src/server/ideas.ts', 'src/server/teaching.ts'].map((f) => readFileSync(f, 'utf8')).join('\n')
+const code = ['src/server/tools.ts', 'src/shared/lesson.ts', 'src/server/ideas.ts', 'src/server/teaching.ts', 'src/server/findings.ts'].map((f) => readFileSync(f, 'utf8')).join('\n')
 const about = /^---\r?\n([\s\S]*?)\r?\n---/
 
 test('every skill can be found by its name and says when to use it', () => {

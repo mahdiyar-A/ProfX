@@ -30,16 +30,29 @@ beforeAll(async () => {
 afterAll(async () => { await client.close(); http.close(); await store.close() })
 
 describe('over a real connection', () => {
-  it('offers ten tools to the model and hides the rest', async () => {
+  it('offers eleven tools to the model and hides the rest', async () => {
     const { tools } = await client.listTools()
     const hidden = (t: (typeof tools)[number]) => (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility?.includes('app')
-    expect(tools.filter((t) => !hidden(t)).map((t) => t.name).sort()).toEqual(['add_files', 'add_text', 'change_lesson', 'grade_answer', 'next_step', 'read_material', 'save_ideas', 'save_note', 'show', 'teach'])
+    expect(tools.filter((t) => !hidden(t)).map((t) => t.name).sort()).toEqual(['add_files', 'add_text', 'change_lesson', 'grade_answer', 'next_step', 'read_material', 'save_findings', 'save_ideas', 'save_note', 'show', 'teach'])
     expect(tools.filter(hidden)).toHaveLength(7)
     expect(JSON.stringify(tools.filter((t) => !hidden(t))).length).toBeLessThan(32_000)
   })
   it('serves the screens', async () => {
     const r = await client.readResource({ uri: 'ui://profx/lesson.html' })
     expect(r.contents[0]).toMatchObject({ mimeType: 'text/html;profile=mcp-app', text: expect.stringContaining('lesson') })
+  })
+
+  it('offers what is half done to someone who comes back, but not to someone who names a topic', async () => {
+    const student = codeIn((await call('next_step', { intent: 'teach', topic: 'loops', course: 'Python', graded: 'no' })).text)
+    const lesson = lessonIn((await call('teach', { student, title: 'Loops', course: 'Python', ideas: ['Loops'], steps: [{ kind: 'check', say: 'One.', question: choice('First?') }, { kind: 'check', say: 'Two.', question: choice('Second?') }] })).text)
+    const { lesson: saved } = (await call('get_lesson', { lesson })).data
+    await call('answer', { lesson, attempt: 'attempt-back', question: saved.steps[0].question.id, response: 0, hints: 0, helped: false, seconds: 9 })
+    const teach = (more: object = {}) => call('next_step', { student, intent: 'teach', graded: 'no', ...more })
+    expect((await teach()).text).not.toContain('Still open')
+    time += 26 * 3_600_000
+    expect((await teach({ topic: 'recursion' })).text).not.toContain('Still open')
+    time += 26 * 3_600_000
+    expect((await teach()).text).toContain('Still open: "Loops" in Python, 1 of 2 answered')
   })
 
   it('takes one student from a first question to a proven idea', async () => {

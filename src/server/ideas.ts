@@ -31,6 +31,8 @@ export type Idea = {
   mistakes: { wrong: string; fix: string }[]
   conflict?: string
   importance: { score: number; reasons: string[] }
+  /** Importance inside each course. Older records only have the one above. */
+  byCourse?: Record<string, Idea['importance']>
 }
 
 /** "The TCP handshakes" and "TCP handshake" are the same idea. */
@@ -194,7 +196,8 @@ export function mergeIdeas(old: readonly Idea[], incoming: readonly IdeaInput[],
       quotes: [...(known?.quotes ?? []), ...quotes.filter((q) => !known?.quotes.some((k) => same(k, q)))].slice(0, 12),
       mistakes: [...(known?.mistakes ?? []), ...input.mistakes.filter((m) => !known?.mistakes.some((k) => keyOf(k.wrong) === keyOf(m.wrong)))].slice(0, 8),
       ...(conflict && { conflict }),
-      importance: { score: 0, reasons: [] },
+      importance: known?.importance ?? { score: 0, reasons: [] },
+      ...(known?.byCourse && { byCourse: known.byCourse }),
     })
     for (const k of keys) if (!names.has(k)) names.set(k, id)
     wanted.push([id, input.needs])
@@ -212,7 +215,11 @@ export function mergeIdeas(old: readonly Idea[], incoming: readonly IdeaInput[],
   }
   const all = [...ideas.values()]
   // Importance is judged inside one course, against that course's files.
-  return { ideas: [...rank(all.filter((i) => i.courses.includes(course)), files), ...all.filter((i) => !i.courses.includes(course))], notes }
+  const before = new Map(all.map((i) => [i.id, i.importance]))
+  const ranked = rank(all.filter((i) => i.courses.includes(course)), files).map((i) => ({
+    ...i, byCourse: { ...Object.fromEntries(i.courses.map((c) => [c, i.byCourse?.[c] ?? before.get(i.id)!])), [course]: i.importance },
+  }))
+  return { ideas: [...ranked, ...all.filter((i) => !i.courses.includes(course))], notes }
 }
 
 function dependsOn(ideas: ReadonlyMap<string, Idea>, from: string, to: string, seen = new Set<string>()): boolean {
