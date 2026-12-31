@@ -1,0 +1,38 @@
+{
+  "name": "profx",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A teacher that lives in your chat. Bring anything you need to learn.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "^3.1.5",
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "fflate": "^0.8.4",
+    "pdfjs-dist": "^6.5.438",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "temml": "^0.14.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  }
+}

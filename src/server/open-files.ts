@@ -1,0 +1,51 @@
+/** Opens files and folders the student named on their own computer. Never used by the hosted server. */
+import { readdir, readFile as readBytes, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, extname, join, relative, resolve, sep } from 'node:path'
+import * as pdf from 'pdfjs-dist/legacy/build/pdf.mjs'
+import type { ReadFile } from '../shared/material.ts'
+import { LIMITS, readFile, type PdfLib } from '../shared/read-file.ts'
+
+const COURSE_FILES = new Set(['.pdf', '.pptx', '.docx', '.md', '.markdown', '.txt', '.csv', '.ipynb', '.html', '.py', '.java', '.c', '.h', '.cpp', '.js', '.ts', '.sql', '.r', '.hs', '.s', '.asm', '.tex'])
+const MAX_FILES = 60
+
+/** Documents only, inside the home folder, nothing hidden. A chat model asks for these paths, so they are not trusted. */
+async function allowed(path: string): Promise<string | undefined> {
+  const real = await realpath(resolve(path)).catch(() => undefined)
+  if (!real) return undefined
+  const inside = relative(await realpath(homedir()), real)
+  return inside && !inside.startsWith('..') && !/^[a-z]:/i.test(inside) && !inside.split(sep).some((p) => p.startsWith('.') || p === 'AppData' || p === 'node_modules') ? real : undefined
+}
+
+async function collect(path: string, found: string[], depth = 0): Promise<void> {
+  if (found.length > MAX_FILES || depth > 4) return
+  const info = await stat(path)
+  if (info.isFile()) {
+    if (COURSE_FILES.has(extname(path).toLowerCase())) found.push(path)
+    return
+  }
+  const entries = await readdir(path, { withFileTypes: true })
+  for (const e of entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) {
+    if (e.name.startsWith('.') || e.name === 'node_modules' || e.isSymbolicLink()) continue
+    if (e.isDirectory() || e.isFile()) await collect(join(path, e.name), found, depth + 1)
+  }
+}
+
+export async function openPaths(paths: string[]): Promise<{ files: ReadFile[]; notes: string[] }> {
+  const notes: string[] = []
+  const found: string[] = []
+  for (const path of paths) {
+    const real = await allowed(path)
+    if (!real) notes.push(`"${path}" could not be opened. It must exist and be inside your home folder.`)
+    else await collect(real, found).catch(() => notes.push(`"${path}" could not be read.`))
+  }
+  const list = [...new Set(found)]
+  if (!list.length && !notes.length) notes.push('There were no course files there (PDF, PowerPoint, Word, Markdown, text, notebooks or code).')
+  if (list.length > MAX_FILES) notes.push(`Only the first ${MAX_FILES} files were read. Add a smaller folder for the rest.`)
+  const files: ReadFile[] = []
+  for (const path of list.slice(0, MAX_FILES)) {
+    const { size } = await stat(path)
+    files.push(size > LIMITS.bytes ? { name: basename(path), kind: 'other', pages: [], warnings: ['too_large'] } : await readFile(basename(path), new Uint8Array(await readBytes(path)), pdf as unknown as PdfLib))
+  }
+  return { files, notes }
+}

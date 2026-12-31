@@ -1,0 +1,117 @@
+/** Marks an answer. Runs in the screen for an instant reply and again on the server, which keeps the record. */
+import { near, type Answer, type Question } from './lesson.ts'
+import { formula } from './math.ts'
+
+export type Result = 'right' | 'partly' | 'wrong' | 'ungraded'
+export type Mark = { result: Result; mistake?: string; say?: string }
+
+const LETTER = /\p{L}/u
+
+/** Forgives case, accents, spacing, articles and end punctuation, but nothing that changes meaning. */
+export function tidy(s: string): string {
+  return s
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[‐-―−]/g, '-')
+    .replace(/["'’`.,;:!?]+(?=\s|$)|^["'’`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(the|an?) (?=\S)/, '')
+}
+
+/** One typing slip is fine in a long word. Never in short words or numbers, where it is a different answer. */
+function oneSlip(a: string, b: string): boolean {
+  if (Math.min(a.length, b.length) < 6 || Math.abs(a.length - b.length) > 1 || /\d/.test(a + b)) return false
+  let i = 0
+  while (i < a.length && a[i] === b[i]) i++
+  let j = 0
+  while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++
+  const restA = a.slice(i, a.length - j)
+  const restB = b.slice(i, b.length - j)
+  return (restA.length <= 1 && restB.length <= 1) || (restA.length === 2 && restA === [...restB].reverse().join(''))
+}
+
+/** Reads "1,200", "3/4", "2e3", "50%" and "12 ms" the way a person would. */
+export function readNumber(raw: string, unit?: string): number {
+  let s = raw.trim().replace(/−/g, '-').replace(/^[a-z]\w*\s*=\s*/i, '')
+  if (unit && s.toLowerCase().endsWith(unit.toLowerCase())) s = s.slice(0, -unit.length).trim()
+  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '')
+  else if (/^-?\d+,\d+$/.test(s)) s = s.replace(',', '.')
+  const percent = s.endsWith('%')
+  if (percent) s = s.slice(0, -1).trim()
+  if (!s) return NaN
+  try {
+    const f = formula(s)
+    const value = f.names.length ? NaN : f.at({})
+    return percent && unit !== '%' ? value / 100 : value
+  } catch {
+    return NaN
+  }
+}
+
+const indexes = (r: unknown, limit: number): number[] | null =>
+  Array.isArray(r) && r.every((n) => Number.isInteger(n) && n >= 0 && n < limit) ? (r as number[]) : null
+
+export function score(question: Pick<Question, 'answer'>, response: unknown): Mark {
+  const a: Answer = question.answer
+  switch (a.type) {
+    case 'choice': {
+      const picked = Number.isInteger(response) ? a.options[response as number] : undefined
+      if (!picked) return { result: 'ungraded' }
+      return { result: picked.right ? 'right' : 'wrong', ...(picked.mistake && !picked.right && { mistake: picked.mistake }), ...(picked.say && { say: picked.say }) }
+    }
+    case 'many': {
+      const picked = indexes(response, a.options.length)
+      if (!picked) return { result: 'ungraded' }
+      const chosen = new Set(picked)
+      const wrongPick = a.options.find((o, i) => chosen.has(i) && !o.right)
+      const hits = a.options.filter((o, i) => chosen.has(i) && o.right).length
+      const needed = a.options.filter((o) => o.right).length
+      if (!wrongPick && hits === needed) return { result: 'right' }
+      return { result: hits > 0 && !(wrongPick && hits < needed) ? 'partly' : 'wrong', ...(wrongPick?.mistake && { mistake: wrongPick.mistake }), ...(wrongPick?.say && { say: wrongPick.say }) }
+    }
+    case 'number': {
+      const given = typeof response === 'number' ? response : typeof response === 'string' ? readNumber(response, a.unit) : NaN
+      if (!Number.isFinite(given)) return { result: 'ungraded', say: 'Type a number, for example 0.75 or 3/4.' }
+      if (near(given, formula(a.value).at({}), a.tolerance)) return { result: 'right' }
+      const trap = a.traps.find((t) => near(given, formula(t.value).at({}), a.tolerance))
+      return trap ? { result: 'wrong', mistake: trap.mistake, say: trap.say } : { result: 'wrong' }
+    }
+    case 'blank': {
+      if (typeof response !== 'string' || !response.trim()) return { result: 'ungraded' }
+      const given = tidy(response)
+      const accepted = a.accept.map(tidy)
+      if (accepted.includes(given)) return { result: 'right' }
+      const close = accepted.find((w) => LETTER.test(w) && oneSlip(w, given))
+      return close ? { result: 'right', say: `Spelling: ${a.accept[accepted.indexOf(close)]}` } : { result: 'wrong' }
+    }
+    case 'order': {
+      const order = indexes(response, a.items.length)
+      if (!order || new Set(order).size !== a.items.length) return { result: 'ungraded' }
+      const rules = a.before ?? a.items.slice(1).map((_, i) => [i, i + 1] as const)
+      const place = order.reduce<number[]>((p, item, at) => { p[item] = at; return p }, [])
+      const broken = rules.filter(([x, y]) => place[x]! > place[y]!)
+      if (!broken.length) return { result: 'right' }
+      const [x, y] = broken[0]!
+      return { result: broken.length === 1 && rules.length > 2 ? 'partly' : 'wrong', say: `"${a.items[x]}" has to come before "${a.items[y]}".` }
+    }
+    case 'sort': {
+      const groups = Array.isArray(response) && response.length === a.items.length ? indexes(response, a.groups.length) : null
+      if (!groups) return { result: 'ungraded' }
+      const wrong = a.items.filter((item, i) => item.group !== groups[i])
+      if (!wrong.length) return { result: 'right' }
+      return { result: wrong.length === 1 && a.items.length > 2 ? 'partly' : 'wrong', say: `Look again at "${wrong[0]!.text}".` }
+    }
+    case 'spot':
+      if (!Number.isInteger(response) || (response as number) < 0 || (response as number) >= a.lines.length) return { result: 'ungraded' }
+      return { result: response === a.wrong ? 'right' : 'wrong' }
+    case 'explain':
+      return { result: 'ungraded' }
+  }
+}
+
+/** Could someone get this right without knowing it? One lucky click must not count as knowing. */
+export function guessable(a: Answer): boolean {
+  return a.type === 'choice' || a.type === 'spot' || (a.type === 'sort' && a.items.length < 4)
+}

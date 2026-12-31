@@ -1,0 +1,496 @@
+/** Everything ProfX can do for one student, on top of the store. The tools are a thin layer over this. */
+import { createHash, randomBytes } from 'node:crypto'
+import { checkSteps, Lesson, type Purpose, type Source, type Step } from '../shared/lesson.ts'
+import type { Page, ReadFile } from '../shared/material.ts'
+import { guessable, score, type Mark } from '../shared/score.ts'
+import { decide, INTENTS, nextIdea, planPath, type Intent, type Move, type MoveKind, type Situation } from './brain.ts'
+import { digest, type Digest } from './digest.ts'
+import { checkQuote, IdeaInput, keyOf, mergeIdeas, type Idea } from './ideas.ts'
+import { Conflict, type Doc, type Kind, type Store } from './store.ts'
+import { falseConfidence, patterns, stateOf, type Attempt, type IdeaState } from './student.ts'
+import type { SituationName } from './teaching.ts'
+
+export type Profile = { goal?: string; deadline?: string; language?: string; level?: Situation['level']; likes?: string; access?: string[] }
+type Student = { seen: string; profile: Profile; recent: Situation['recent']; current?: string }
+export type SavedLesson = Lesson & {
+  course?: string
+  ideas: { id: string; name: string }[]
+  cue?: Cue
+  /** Answers in the student's own words, waiting for the teacher. */
+  waiting: { question: string; answer: string; confidence?: 1 | 2 | 3; hints: number; helped: boolean }[]
+  at: string
+}
+export type Cue = { id: string; step?: string; frame?: number; set?: Record<string, number>; say?: string }
+export type SavedFile = Omit<ReadFile, 'pages'> & { id: string; course: string; relayed: boolean; pageCount: number; images: number; at: string }
+export type Note = { id: string; text: string; idea?: string; source?: Source; lesson?: string; at: string }
+export type StateLine = { id: string; name: string } & IdeaState
+
+/** A message the chat model can act on. Not a crash. */
+export class Problem extends Error {}
+
+const ALPHABET = '23456789abcdefghjkmnpqrstvwxyz'
+export function newId(length = 20): string {
+  // 240 is the largest multiple of 30 under 256, so every letter is equally likely.
+  let out = ''
+  while (out.length < length) for (const b of randomBytes(length * 2)) if (b < 240 && out.length < length) out += ALPHABET[b % 30]
+  return out
+}
+export const newCode = () => `profx-${newId(20).match(/.{5}/g)!.join('-')}`
+const CODE = /^profx(-[2-9a-hjkmnp-tv-z]{5}){4}$/
+/** The store never sees the code itself, so a leaked database does not open anyone's progress. */
+const ownerOf = (code: string) => createHash('sha256').update(code).digest('hex').slice(0, 40)
+
+const LIMIT = { files: 80, ideas: 400, lessons: 400, notes: 500, bytes: 60_000_000, imageBytes: 400_000 }
+export const SHARED = '*'
+
+export class Room {
+  readonly store: Store
+  readonly owner: string
+  readonly code: string | undefined
+  readonly now: () => string
+  private constructor(store: Store, owner: string, code: string | undefined, now: () => string) {
+    this.store = store
+    this.owner = owner
+    this.code = code
+    this.now = now
+  }
+
+  // -------------------------------------------------------------- who
+
+  static async open(store: Store, code: string | undefined, now = () => new Date().toISOString()): Promise<Room> {
+    const given = code?.trim().toLowerCase()
+    if (given && !CODE.test(given)) throw new Problem('That student code is not complete. It looks like profx-xxxxx-xxxxx-xxxxx-xxxxx. Copy it exactly, or call next_step without one to start fresh.')
+    const use = given ?? newCode()
+    const room = new Room(store, ownerOf(use), use, now)
+    const student = await store.get<Student>(room.owner, 'student', room.owner)
+    if (given && !student) throw new Problem('No saved progress was found for that code. Check it for a typing mistake, or call next_step without a code to start fresh.')
+    await store.put(room.owner, 'student', room.owner, { profile: {}, recent: [], ...student?.value, seen: now() }, 'any')
+    return room
+  }
+
+  /** For the student's own computer, where the code is kept in a file and the first start has no record yet. */
+  static async start(store: Store, code: string, now = () => new Date().toISOString()): Promise<Room> {
+    const owner = ownerOf(code)
+    if (!(await store.get(owner, 'student', owner))) await store.put(owner, 'student', owner, { profile: {}, recent: [], seen: now() }, 'any')
+    return Room.open(store, code, now)
+  }
+
+  /** The screen has no code. It holds the random id of its lesson or upload, which leads to the right student. */
+  static async byLink(store: Store, link: string, now = () => new Date().toISOString()): Promise<Room> {
+    const owner = await store.get<string>(SHARED, 'link', link)
+    if (!owner) throw new Problem('This lesson is no longer saved.')
+    return new Room(store, owner.value, undefined, now)
+  }
+  async link(id: string): Promise<void> {
+    await this.store.put(SHARED, 'link', id, this.owner, 'any')
+  }
+
+  async student(): Promise<Student> {
+    return (await this.store.get<Student>(this.owner, 'student', this.owner))?.value ?? { seen: this.now(), profile: {}, recent: [] }
+  }
+  async learnAbout(profile: Profile): Promise<Profile> {
+    const known = Object.fromEntries(Object.entries(profile).filter(([, v]) => v !== undefined))
+    return (await this.change<Student>('student', this.owner, (s) => ({ ...s, profile: { ...s.profile, ...known } }))).profile
+  }
+  forget(): Promise<void> {
+    return this.store.forget(this.owner)
+  }
+
+  /** Read, change, write, and try again if someone else wrote in between. */
+  private async change<T>(kind: Kind, id: string, edit: (value: T) => T): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      const doc: Doc<T> | undefined = await this.store.get<T>(this.owner, kind, id)
+      if (!doc) throw new Problem(`There is no saved ${kind} with the id "${id}".`)
+      const value = edit(doc.value)
+      try {
+        await this.store.put(this.owner, kind, id, value, doc.rev)
+        return value
+      } catch (error) {
+        if (!(error instanceof Conflict) || attempt >= 4) throw error
+      }
+    }
+  }
+  private async values<T>(kind: Kind): Promise<T[]> {
+    return (await this.store.list<T>(this.owner, kind)).map((d) => d.value)
+  }
+
+  // -------------------------------------------------------------- material
+
+  files(): Promise<SavedFile[]> {
+    return this.values<SavedFile>('file')
+  }
+  async pages(file: SavedFile): Promise<Page[]> {
+    return (await this.store.get<Page[]>(this.owner, 'pages', file.id))?.value ?? []
+  }
+  async material(course?: string): Promise<{ files: ReadFile[]; relayed: Set<string> }> {
+    const saved = (await this.files()).filter((f) => !course || f.course === course)
+    const files = await Promise.all(saved.map(async (f) => ({ name: f.name, kind: f.kind, warnings: f.warnings, pages: await this.pages(f) })))
+    return { files, relayed: new Set(saved.filter((f) => f.relayed).map((f) => f.name)) }
+  }
+
+  async saveFile(file: ReadFile, course: string, relayed: boolean): Promise<{ file: SavedFile; note?: string }> {
+    const all = await this.files()
+    const body = JSON.stringify(file.pages)
+    const id = createHash('sha256').update(file.pages.length ? body : file.name).digest('hex').slice(0, 24)
+    const same = all.find((f) => f.id === id)
+    if (same) return { file: same, note: same.name === file.name ? `"${file.name}" was already saved.` : `"${file.name}" has the same content as "${same.name}", so it was saved once.` }
+    if (all.length >= LIMIT.files) throw new Problem(`There is room for ${LIMIT.files} files. Remove some first.`)
+    if ((await this.store.size(this.owner)) + body.length > LIMIT.bytes) throw new Problem('The space for this student is full. Remove some files first.')
+    // Two different files can share a name, and quotes point at files by name.
+    let name = file.name
+    for (let n = 2; all.some((f) => f.name === name); n++) name = file.name.replace(/(\.[^.]+)?$/, ` (${n})$1`)
+    const saved: SavedFile = { id, name, kind: file.kind, warnings: file.warnings, course, relayed, pageCount: file.pages.length, images: 0, at: this.now() }
+    await this.store.put(this.owner, 'pages', id, file.pages, 'any')
+    await this.store.put(this.owner, 'file', id, saved, 'any')
+    return { file: saved }
+  }
+
+  async savePageImage(file: string, page: number, image: string): Promise<void> {
+    if (!/^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(image) || image.length > LIMIT.imageBytes) throw new Problem('That is not a page image this server accepts.')
+    if ((await this.store.size(this.owner)) + image.length > LIMIT.bytes) return
+    const saved = await this.store.get<SavedFile>(this.owner, 'file', file)
+    if (!saved || page < 1 || page > Math.max(1, saved.value.pageCount)) throw new Problem('There is no such page.')
+    await this.store.put(this.owner, 'image', `${file}/${page}`, image, 'any')
+  }
+
+  async page(name: string, n: number): Promise<{ page: Page; image?: string }> {
+    const file = (await this.files()).find((f) => f.name === name)
+    const page = file && (await this.pages(file)).find((p) => p.n === n)
+    if (!file || !page) throw new Problem(`Page ${n} of "${name}" is not saved.`)
+    const image = await this.store.get<string>(this.owner, 'image', `${file.id}/${n}`)
+    return { page, ...(image && { image: image.value }) }
+  }
+
+  async overview(course?: string): Promise<Digest> {
+    return digest((await this.material(course)).files)
+  }
+
+  /** Pages holding all the words, best first, with the words around the first hit. */
+  async search(query: string, course?: string, limit = 8): Promise<{ file: string; page: number; text: string }[]> {
+    const terms = keyOf(query).split('-').filter((t) => t.length > 1)
+    if (!terms.length) return []
+    const { files } = await this.material(course)
+    const hits = files.flatMap((f) =>
+      f.pages.map((p) => {
+        const low = p.text.toLowerCase()
+        const found = terms.filter((t) => low.includes(t))
+        const count = found.reduce((sum, t) => sum + Math.min(5, low.split(t).length - 1), 0)
+        const first = Math.min(...found.map((t) => low.indexOf(t)))
+        return { file: f.name, page: p.n, score: found.length * 10 + count, from: first }
+      }).filter((h) => h.score > 0 && h.score >= terms.length * 5).map((h) => ({ ...h, text: f.pages.find((p) => p.n === h.page)!.text.slice(Math.max(0, h.from - 120), h.from + 280).replace(/\s+/g, ' ').trim() })),
+    )
+    return hits.sort((a, b) => b.score - a.score || a.page - b.page).slice(0, limit).map(({ file, page, text }) => ({ file, page, text }))
+  }
+
+  // -------------------------------------------------------------- ideas
+
+  async ideas(course?: string): Promise<Idea[]> {
+    const all = await this.values<Idea>('idea')
+    return (course ? all.filter((i) => i.courses.includes(course)) : all).sort((a, b) => b.importance.score - a.importance.score)
+  }
+  attempts(): Promise<Attempt[]> {
+    return this.values<Attempt>('attempt')
+  }
+
+  async saveIdeas(incoming: IdeaInput[], course: string): Promise<{ ideas: Idea[]; notes: string[] }> {
+    const old = await this.ideas()
+    if (old.length + incoming.length > LIMIT.ideas) throw new Problem(`The map holds up to ${LIMIT.ideas} ideas. Join some smaller ones.`)
+    const { files, relayed } = await this.material(course)
+    const merged = mergeIdeas(old, incoming, files, relayed, course)
+    const before = new Map(old.map((i) => [i.id, JSON.stringify(i)]))
+    for (const idea of merged.ideas) if (before.get(idea.id) !== JSON.stringify(idea)) await this.store.put(this.owner, 'idea', idea.id, idea, 'any')
+    return { ideas: merged.ideas.filter((i) => i.courses.includes(course)), notes: merged.notes }
+  }
+
+  async progress(course?: string): Promise<StateLine[]> {
+    const [ideas, attempts] = await Promise.all([this.ideas(course), this.attempts()])
+    return ideas.map((i) => ({ id: i.id, name: i.name, ...stateOf(attempts.filter((a) => a.idea === i.id), this.now()) }))
+  }
+
+  // -------------------------------------------------------------- the next move
+
+  async next(ask: { intent: Intent; noticed?: SituationName[]; graded?: Situation['graded']; minutes?: number; topic?: string; idea?: string; course?: string; hasMaterial?: boolean; justAnswered?: boolean }): Promise<Move> {
+    const [student, ideas, attempts, files] = await Promise.all([this.student(), this.ideas(ask.course), this.attempts(), this.files()])
+    const wanted = ask.idea ?? ask.topic
+    const key = wanted ? keyOf(wanted) : ''
+    const focus = key ? ideas.find((i) => i.id === key || [i.name, ...i.also].some((n) => keyOf(n) === key)) : undefined
+    const noticed = [...new Set([...(ask.noticed ?? []), ...((student.profile.access ?? []) as SituationName[])])]
+    const move = decide({
+      now: this.now(), intent: ask.intent, noticed, graded: ask.graded ?? 'unknown', hasMaterial: !!ask.hasMaterial || files.length > 0,
+      ideas, attempts, recent: student.recent, level: student.profile.level ?? (attempts.length ? 'some' : 'beginner'), justAnswered: !!ask.justAnswered,
+      ...(ask.minutes !== undefined && { minutes: ask.minutes }), ...(student.profile.deadline && { deadline: student.profile.deadline }),
+      ...(focus && { focus }), ...(ask.topic && { topic: ask.topic }),
+    })
+    await this.change<Student>('student', this.owner, (s) => ({ ...s, recent: [...s.recent, { kind: move.kind as MoveKind, ...(move.idea && { idea: move.idea }) }].slice(-12) }))
+    return move
+  }
+
+  async plan(course?: string, minutes?: number) {
+    const [ideas, attempts] = await Promise.all([this.ideas(course), this.attempts()])
+    const plan = planPath(ideas, attempts, this.now(), minutes)
+    const name = (id: string) => ideas.find((i) => i.id === id)?.name ?? id
+    return { path: plan.path.map(name), leftOut: plan.leftOut.map((l) => ({ idea: name(l.idea), why: l.why })), minutes: plan.minutes }
+  }
+
+  // -------------------------------------------------------------- lessons
+
+  async lesson(id: string): Promise<{ lesson: SavedLesson; rev: number }> {
+    const doc = await this.store.get<SavedLesson>(this.owner, 'lesson', id)
+    if (!doc) throw new Problem(`There is no saved lesson with the id "${id}".`)
+    return { lesson: doc.value, rev: doc.rev }
+  }
+  lessons(): Promise<SavedLesson[]> {
+    return this.values<SavedLesson>('lesson')
+  }
+
+  /** Gives every step and question an id and an idea, and replaces quotes by the words really on the page. */
+  private async settle(raw: unknown[], fallback: { id: string; name: string }, taken: ReadonlySet<string>): Promise<{ steps: Step[]; problems: string[]; notes: string[]; ideas: { id: string; name: string }[] }> {
+    const { steps, problems } = checkSteps(raw)
+    const notes: string[] = []
+    const { files, relayed } = await this.material()
+    const known = await this.ideas()
+    const ideas = new Map<string, string>()
+    const used = new Set(taken)
+    const unique = (want: string | undefined) => {
+      let id = want ?? newId(6)
+      while (used.has(id)) id = newId(6)
+      used.add(id)
+      return id
+    }
+    const ideaOf = (name: string | undefined, or: string) => {
+      if (!name) return or
+      const key = keyOf(name) || or
+      const found = known.find((i) => i.id === key || [i.name, ...i.also].some((n) => keyOf(n) === key))
+      ideas.set(found?.id ?? key, found?.name ?? name)
+      return found?.id ?? key
+    }
+    const real = (sources: Source[]) =>
+      sources.flatMap((s) => {
+        const found = checkQuote(s, files, relayed)
+        if (found.ok) return [found.source]
+        notes.push(`A quote was removed: ${found.why}.`)
+        return []
+      })
+    const settled = steps.map((step): Step => {
+      const idea = ideaOf(step.idea, fallback.id)
+      const part = <T extends Pick<Step, 'visual' | 'question'>>(p: T): T => {
+        const out = { ...p }
+        if (out.question) out.question = { ...out.question, id: unique(out.question.id), idea: ideaOf(out.question.idea, idea), sources: real(out.question.sources) }
+        if (out.visual?.type === 'page') {
+          const v = out.visual
+          const marks = real(v.marks.map((text) => ({ file: v.file, page: v.page, text })))
+          const file = files.find((f) => f.name.toLowerCase() === v.file.toLowerCase())
+          const page = marks[0]?.page ?? v.page
+          if (file?.pages.some((p) => p.n === page)) out.visual = { ...v, file: file.name, page, marks: marks.filter((m) => m.page === page).map((m) => m.text) }
+          else {
+            notes.push(`The page view was removed: page ${v.page} of "${v.file}" is not saved.`)
+            delete out.visual
+          }
+        }
+        return out
+      }
+      const done = part({ ...step, id: unique(step.id), idea, sources: real(step.sources) })
+      return done.rescue ? { ...done, rescue: part(done.rescue) } : done
+    })
+    return { steps: settled, problems: problems.map((p) => `${p.at}: ${p.problem}`), notes: [...new Set(notes)], ideas: [...ideas].map(([id, name]) => ({ id, name })) }
+  }
+
+  async teach(input: { title: string; why?: string; purpose: Purpose; course?: string; language?: string; minutes?: number; ideas: (string | IdeaInput)[]; steps: unknown[]; complete: boolean }): Promise<{ lesson: SavedLesson; problems: string[]; notes: string[] }> {
+    const course = input.course ?? 'General'
+    const all = await this.lessons()
+    if (all.length >= LIMIT.lessons) throw new Problem('There are too many saved lessons for this student.')
+    const known = await this.ideas()
+    // An idea named in a lesson joins the map, so progress on it is kept from the first answer.
+    const inline = input.ideas.filter((i) => typeof i !== 'string')
+    const bare = input.ideas.filter((i) => typeof i === 'string').filter((n) => !known.some((k) => [k.name, ...k.also].some((x) => keyOf(x) === keyOf(n))))
+    const fresh = [...inline, ...bare.map((n) => IdeaInput.parse({ name: n.slice(0, 80), gist: `Part of ${input.title}`.slice(0, 400) }))]
+    const notes = fresh.length ? (await this.saveIdeas(fresh, course)).notes : []
+    const names = input.ideas.map((i) => (typeof i === 'string' ? i : i.name))
+    const first = names[0] ?? input.title
+    const fallback = { id: keyOf(first) || 'lesson', name: first }
+    const settled = await this.settle(input.steps, fallback, new Set())
+    if (!settled.steps.length) throw new Problem(`No step could be used. Fix these and send them again:\n- ${settled.problems.join('\n- ') || 'steps is empty'}`)
+    await this.addMissing([...names.map((n) => ({ id: keyOf(n), name: n })), ...settled.ideas], course, input.title)
+    const list = new Map([...names.map((n) => [keyOf(n), n] as const), ...settled.ideas.map((i) => [i.id, i.name] as const)])
+    if (!list.size) list.set(fallback.id, fallback.name)
+    const base = Lesson.parse({ id: newId(), title: input.title, why: input.why, purpose: input.purpose, language: input.language, minutes: input.minutes, steps: settled.steps, complete: input.complete })
+    const lesson: SavedLesson = { ...base, course, ideas: [...list].map(([id, name]) => ({ id, name })), waiting: [], at: this.now() }
+    await this.store.put(this.owner, 'lesson', lesson.id, lesson, 'new')
+    await this.link(lesson.id)
+    await this.change<Student>('student', this.owner, (s) => ({ ...s, current: lesson.id }))
+    return { lesson, problems: settled.problems, notes: [...notes, ...settled.notes] }
+  }
+
+  private async addMissing(ideas: { id: string; name: string }[], course: string, title: string): Promise<void> {
+    const have = new Set((await this.ideas()).map((i) => i.id))
+    const missing = ideas.filter((i) => i.id && !have.has(i.id))
+    if (missing.length) await this.saveIdeas(missing.map((i) => IdeaInput.parse({ name: i.name.slice(0, 80), gist: `Part of ${title}`.slice(0, 400) })), course)
+  }
+
+  /** Adds, replaces or points at steps in a lesson that is already open. */
+  async changeLesson(id: string, change: { add?: unknown[]; after?: string; replace?: { step: string; with: unknown }[]; cue?: Omit<Cue, 'id'>; complete?: boolean }): Promise<{ lesson: SavedLesson; problems: string[]; notes: string[] }> {
+    const { lesson } = await this.lesson(id)
+    const taken = new Set(lesson.steps.flatMap((s) => [s.id!, s.question?.id, s.rescue?.question?.id].filter((x) => x !== undefined)))
+    const fallback = lesson.ideas[0] ?? { id: keyOf(lesson.title) || 'lesson', name: lesson.title }
+    const added = await this.settle(change.add ?? [], fallback, taken)
+    const swaps = new Map<string, Step>()
+    const problems = [...added.problems]
+    const notes = [...added.notes]
+    for (const swap of change.replace ?? []) {
+      if (!lesson.steps.some((s) => s.id === swap.step)) {
+        problems.push(`There is no step "${swap.step}". Steps: ${lesson.steps.map((s) => s.id).join(', ')}`)
+        continue
+      }
+      const one = await this.settle([swap.with], fallback, taken)
+      problems.push(...one.problems)
+      notes.push(...one.notes)
+      if (one.steps[0]) swaps.set(swap.step, { ...one.steps[0], id: swap.step })
+    }
+    if (change.cue?.step && !lesson.steps.some((s) => s.id === change.cue!.step)) problems.push(`cue.step "${change.cue.step}" is not in this lesson. Steps: ${lesson.steps.map((s) => s.id).join(', ')}`)
+    const useful = added.steps.length || swaps.size || change.cue || change.complete !== undefined
+    if (!useful) throw new Problem(`Nothing was changed.\n- ${problems.join('\n- ') || 'send add, replace or cue'}`)
+    await this.addMissing(added.ideas, lesson.course ?? 'General', lesson.title)
+    const updated = await this.change<SavedLesson>('lesson', id, (l) => {
+      const steps = l.steps.map((s) => swaps.get(s.id!) ?? s)
+      const at = change.after ? steps.findIndex((s) => s.id === change.after) + 1 : 0
+      steps.splice(at || steps.length, 0, ...added.steps)
+      const ideas = [...l.ideas, ...added.ideas.filter((i) => !l.ideas.some((x) => x.id === i.id))]
+      return { ...l, steps: steps.slice(0, 60), ideas, complete: change.complete ?? l.complete, ...(change.cue && { cue: { ...change.cue, id: newId(8) } }) }
+    })
+    return { lesson: updated, problems, notes }
+  }
+
+  private question(lesson: SavedLesson, id: string) {
+    for (const s of lesson.steps) for (const q of [s.question, s.rescue?.question]) if (q?.id === id) return { step: s, question: q }
+    throw new Problem(`There is no question "${id}" in this lesson.`)
+  }
+
+  async answer(lessonId: string, input: { attempt: string; question: string; response: unknown; confidence?: 1 | 2 | 3; hints: number; helped: boolean }): Promise<{ mark: Mark; state?: IdeaState; move?: Move; waiting?: true }> {
+    const { lesson } = await this.lesson(lessonId)
+    const { step, question } = this.question(lesson, input.question)
+    if (question.answer.type === 'explain') {
+      const text = typeof input.response === 'string' ? input.response.trim().slice(0, 4000) : ''
+      if (!text) throw new Problem('Write a sentence or two first.')
+      await this.change<SavedLesson>('lesson', lessonId, (l) => ({ ...l, waiting: [...l.waiting.filter((w) => w.question !== input.question), { question: input.question, answer: text, hints: input.hints, helped: input.helped, ...(input.confidence && { confidence: input.confidence }) }] }))
+      return { mark: { result: 'ungraded' }, waiting: true }
+    }
+    const mark = score(question, input.response)
+    if (mark.result === 'ungraded') return { mark }
+    await this.record({ id: input.attempt, lesson: lessonId, question: input.question, idea: question.idea!, result: mark.result, hints: input.hints, helped: input.helped || step.rescue?.question?.id === input.question, newContext: question.newContext, guessable: guessable(question.answer), answer: JSON.stringify(input.response).slice(0, 300), ...(mark.mistake && { mistake: mark.mistake }), ...(input.confidence && { confidence: input.confidence }) })
+    return { mark, ...(await this.after(question.idea!, lesson.course)) }
+  }
+
+  private async after(idea: string, course: string | undefined): Promise<{ state: IdeaState; move: Move }> {
+    const move = await this.next({ intent: 'teach', graded: 'no', idea, justAnswered: true, ...(course && { course }) })
+    return { state: stateOf((await this.attempts()).filter((a) => a.idea === idea), this.now()), move }
+  }
+
+  /** The id comes from the screen, so sending the same answer twice after a lost reply counts once. */
+  private async record(attempt: Omit<Attempt, 'at'>): Promise<void> {
+    try {
+      await this.store.put(this.owner, 'attempt', attempt.id, { ...attempt, at: this.now() }, 'new')
+    } catch (error) {
+      if (!(error instanceof Conflict)) throw error
+    }
+  }
+
+  /** The model says which points an answer covered. The result follows from that by rule. */
+  async grade(lessonId: string, questionId: string, covered: boolean[], more: { mistake?: string; answer?: string }): Promise<{ result: Attempt['result']; missing: string[]; state: IdeaState; move: Move }> {
+    const { lesson } = await this.lesson(lessonId)
+    const { question } = this.question(lesson, questionId)
+    if (question.answer.type !== 'explain') throw new Problem('Only answers in the student\'s own words are graded this way. The others are marked already.')
+    const points = question.answer.points
+    if (covered.length !== points.length) throw new Problem(`covered needs ${points.length} values, one for each point: ${points.map((p, i) => `${i + 1}. ${p}`).join(' ')}`)
+    const waiting = lesson.waiting.find((w) => w.question === questionId)
+    if (!waiting && !more.answer?.trim()) throw new Problem('There is no answer to grade yet. If the student answered in the chat, pass their words in `answer`.')
+    const hits = covered.filter(Boolean).length
+    const result = more.mistake && hits < points.length ? (hits ? 'partly' : 'wrong') : hits === points.length ? 'right' : hits ? 'partly' : 'wrong'
+    const text = waiting?.answer ?? more.answer!
+    await this.record({ id: createHash('sha256').update(`${questionId}:${text}`).digest('hex').slice(0, 24), lesson: lessonId, question: questionId, idea: question.idea!, result, hints: waiting?.hints ?? 0, helped: waiting?.helped ?? false, newContext: question.newContext, guessable: false, answer: text.slice(0, 1500), ...(more.mistake && { mistake: more.mistake }), ...(waiting?.confidence && { confidence: waiting.confidence }) })
+    if (waiting) await this.change<SavedLesson>('lesson', lessonId, (l) => ({ ...l, waiting: l.waiting.filter((w) => w.question !== questionId) }))
+    return { result, missing: points.filter((_, i) => !covered[i]), ...(await this.after(question.idea!, lesson.course)) }
+  }
+
+  /** What happened in a lesson, in words the teacher can use. The screen cannot always tell the chat itself. */
+  async report(lessonId: string): Promise<string[]> {
+    const { lesson } = await this.lesson(lessonId)
+    const attempts = (await this.attempts()).filter((a) => a.lesson === lessonId)
+    const sure = { 1: 'guessing', 2: 'fairly sure', 3: 'certain' }
+    const lines = attempts.map((a) => {
+      const ask = lesson.steps.flatMap((s) => [s.question, s.rescue?.question]).find((q) => q?.id === a.question)?.ask ?? a.question
+      return `${a.result}${a.hints ? ` with ${a.hints} hint${a.hints > 1 ? 's' : ''}` : ''}${a.helped ? ' after help' : ''}${a.confidence ? `, ${sure[a.confidence]}` : ''}: "${ask.slice(0, 120)}"${a.mistake ? ` (mistake: ${a.mistake})` : ''}`
+    })
+    const waiting = lesson.waiting.map((w) => {
+      const { question } = this.question(lesson, w.question)
+      const points = question.answer.type === 'explain' ? question.answer.points : []
+      return `WAITING FOR YOU, question ${w.question}: "${question.ask.slice(0, 200)}" They wrote: "${w.answer}". Check these points in order: ${points.map((p, i) => `${i + 1}. ${p}`).join(' ')} Then call grade_answer.`
+    })
+    return [...lines, ...waiting]
+  }
+
+  // -------------------------------------------------------------- notes, sheet, map
+
+  notes(): Promise<Note[]> {
+    return this.values<Note>('note')
+  }
+  async saveNote(input: { text: string; idea?: string; source?: Source; lesson?: string }): Promise<Note> {
+    if ((await this.notes()).length >= LIMIT.notes) throw new Problem('The notebook is full.')
+    const { files, relayed } = await this.material()
+    const found = input.source && checkQuote(input.source, files, relayed)
+    const note: Note = { id: newId(10), text: input.text, at: this.now(), ...(input.idea && { idea: input.idea }), ...(input.lesson && { lesson: input.lesson }), ...(found?.ok && { source: found.source }) }
+    await this.store.put(this.owner, 'note', note.id, note, 'new')
+    return note
+  }
+
+  /** What a cheat sheet should be built around. */
+  async weakSpots(course?: string) {
+    const [progress, attempts, ideas] = await Promise.all([this.progress(course), this.attempts(), this.ideas(course)])
+    const mine = attempts.filter((a) => ideas.some((i) => i.id === a.idea))
+    const name = (id: string) => ideas.find((i) => i.id === id)?.name ?? id
+    return {
+      shaky: progress.filter((p) => p.level === 'learning').map((p) => p.name),
+      due: progress.filter((p) => p.isDue).map((p) => p.name),
+      mistakes: patterns(mine).slice(0, 8).map((p) => ({ mistake: p.mistake, times: p.times, ideas: p.ideas.map(name) })),
+      sureButWrong: [...new Set(falseConfidence(mine).map((a) => name(a.idea)))],
+      proven: progress.filter((p) => p.level === 'proven').map((p) => p.name),
+    }
+  }
+
+  /** The saved map or notebook, as a lesson the screen already knows how to draw. */
+  async picture(what: 'map' | 'progress' | 'notes', course?: string): Promise<SavedLesson> {
+    const steps: unknown[] = []
+    if (what === 'notes') {
+      const [notes, ideas] = await Promise.all([this.notes(), this.ideas()])
+      if (!notes.length) throw new Problem('No notes are saved yet. Offer to save the most useful thing from today, in the student\'s own words.')
+      for (const n of notes.slice(-40)) steps.push({ kind: 'recap', say: n.text.slice(0, 1500), title: ideas.find((i) => i.id === n.idea)?.name, sources: n.source ? [n.source] : [] })
+    } else {
+      const scope = what === 'progress' ? undefined : course
+      const [ideas, progress, plan] = await Promise.all([this.ideas(scope), this.progress(scope), this.plan(scope)])
+      if (ideas.length < 2) throw new Problem('The map needs at least two ideas. Read the material or outline the subject, then call save_ideas.')
+      const shown = ideas.slice(0, 60)
+      const ids = new Set(shown.map((i) => i.id))
+      const label = (id: string) => shown.find((i) => i.id === id)!.name.slice(0, 48)
+      steps.push({
+        kind: 'explain',
+        say: what === 'progress' ? 'Everything you have worked on, and how solid it is right now.' : `Start with **${plan.path[0] ?? label(shown[0]!.id)}**. Tap an idea to see why it matters.`,
+        visual: {
+          type: 'map',
+          ideas: shown.map((i) => {
+            const p = progress.find((x) => x.id === i.id)!
+            return { id: i.id, label: label(i.id), note: [i.gist, i.importance.reasons.length ? `Matters because ${i.importance.reasons.slice(0, 2).join(' and ')}.` : ''].join(' ').slice(0, 300), state: p.level, due: p.isDue, weight: i.importance.score }
+          }),
+          links: shown.flatMap((i) => i.needs.filter((n) => ids.has(n)).map((n) => ({ from: n, to: i.id }))).slice(0, 150),
+          path: plan.path.map((n) => shown.find((i) => i.name === n)?.id).filter((x) => x !== undefined),
+        },
+      })
+    }
+    const title = what === 'notes' ? 'Your notes' : what === 'progress' ? 'What you know so far' : (course ?? 'Your map')
+    const { steps: ready } = await this.settle(steps, { id: 'map', name: title }, new Set())
+    const lesson: SavedLesson = { id: newId(), title, purpose: 'show', steps: ready, complete: true, course: course ?? 'General', ideas: [], waiting: [], at: this.now() }
+    await this.store.put(this.owner, 'lesson', lesson.id, lesson, 'new')
+    await this.link(lesson.id)
+    return lesson
+  }
+}
+
+export { INTENTS, nextIdea }

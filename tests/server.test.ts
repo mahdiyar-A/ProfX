@@ -1,0 +1,155 @@
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { limiter, screenDomain, startHttp } from '../src/server/http.ts'
+import { newCode } from '../src/server/room.ts'
+import { sqliteStore } from '../src/server/store.ts'
+import { VISUALS } from '../src/server/guide.ts'
+import { choice, file } from './helpers.ts'
+
+let http: Server
+let client: Client
+let time = Date.parse('2027-01-10T12:00:00Z')
+const store = sqliteStore(':memory:')
+const url = () => `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`
+
+async function call(name: string, args: Record<string, unknown>) {
+  time += 60_000
+  const r = await client.callTool({ name, arguments: args })
+  return { text: (r.content as { text: string }[]).map((c) => c.text).join('\n'), data: r.structuredContent as any, error: !!r.isError }
+}
+const codeIn = (t: string) => /student: (profx-\S+)/.exec(t)![1]!
+const lessonIn = (t: string) => /lesson: (\S+)/.exec(t)![1]!
+
+beforeAll(async () => {
+  http = await startHttp({ store, screens: { lesson: '<!doctype html>lesson', files: '<!doctype html>files' }, now: () => new Date(time).toISOString() }, { port: 0, host: '127.0.0.1', perMinute: 100_000 })
+  client = new Client({ name: 'test', version: '1' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(url())))
+})
+afterAll(async () => { await client.close(); http.close(); await store.close() })
+
+describe('over a real connection', () => {
+  it('offers ten tools to the model and hides the rest', async () => {
+    const { tools } = await client.listTools()
+    const hidden = (t: (typeof tools)[number]) => (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility?.includes('app')
+    expect(tools.filter((t) => !hidden(t)).map((t) => t.name).sort()).toEqual(['add_files', 'add_text', 'change_lesson', 'grade_answer', 'next_step', 'read_material', 'save_ideas', 'save_note', 'show', 'teach'])
+    expect(tools.filter(hidden)).toHaveLength(7)
+    expect(JSON.stringify(tools.filter((t) => !hidden(t))).length).toBeLessThan(32_000)
+  })
+  it('serves the screens', async () => {
+    const r = await client.readResource({ uri: 'ui://profx/lesson.html' })
+    expect(r.contents[0]).toMatchObject({ mimeType: 'text/html;profile=mcp-app', text: expect.stringContaining('lesson') })
+  })
+
+  it('takes one student from a first question to a proven idea', async () => {
+    const start = await call('next_step', { intent: 'teach', topic: 'congestion control', graded: 'no' })
+    const student = codeIn(start.text)
+    expect(start.text).toContain('NEXT MOVE: teach')
+    expect(start.text).toContain('LESSON FORMAT')
+
+    const opened = await call('teach', { student, title: 'Congestion control', course: 'CPSC 441', ideas: ['Congestion control'], steps: [
+      { kind: 'explain', say: 'Here is why.', visual: VISUALS.system.example },
+      { kind: 'try', say: 'Now you.', question: choice('What does the window do after a loss?', { hints: ['What does a loss mean?'] }), rescue: { say: 'Think of a road.', question: { ask: 'A full road needs ___ cars', because: 'Fewer cars clear it.', answer: { type: 'blank', accept: ['fewer', 'less'] } } } },
+      { kind: 'check', say: 'Alone now.', question: { ask: 'The window is 40 and a loss happens. What is it now?', because: 'Half of 40.', answer: { type: 'number', value: '40/2', traps: [{ value: '80', mistake: 'mixes up loss and success', say: 'It shrinks.' }] } } },
+      { kind: 'check', say: 'Broken step' },
+    ] })
+    const lesson = lessonIn(opened.text)
+    expect(opened.data).toEqual({ lesson })
+    expect(opened.text).toMatch(/left out[\s\S]*steps\.3/)
+
+    const seen = await call('get_lesson', { lesson })
+    expect(seen.data.lesson.steps).toHaveLength(3)
+    expect((await call('get_lesson', { lesson, have: seen.data.rev })).data).toEqual({ rev: seen.data.rev })
+    const [, first, second] = seen.data.lesson.steps
+
+    const wrong = await call('answer', { lesson, attempt: 'attempt-1', question: first.question.id, response: 1, confidence: 3, hints: 0, helped: false })
+    expect(wrong.data).toMatchObject({ mark: { result: 'wrong', mistake: 'mixes up loss and success' }, move: { kind: 'correct_belief' } })
+    await call('answer', { lesson, attempt: 'attempt-1', question: first.question.id, response: 1, confidence: 3, hints: 0, helped: false })
+
+    const said = await call('next_step', { student, intent: 'teach', topic: 'congestion control', lesson })
+    expect(said.text.match(/mixes up loss and success/g)!.length).toBeGreaterThan(0)
+    expect(said.text).toContain('×1')
+    expect(said.text).toContain('Sure but wrong')
+
+    const changed = await call('change_lesson', { student, lesson, add: [{ kind: 'teachback', say: 'Teach me.', question: { ask: 'Why does TCP slow down?', because: 'b', newContext: true, answer: { type: 'explain', points: ['Loss means full', 'Less traffic clears it'] } } }], cue: { step: first.id, say: 'Look here again.' } })
+    expect(changed.text).toContain('4 steps')
+    const now = await call('get_lesson', { lesson })
+    expect(now.data.lesson.cue).toMatchObject({ step: first.id })
+    expect(now.data.done).toHaveLength(1)
+
+    expect((await call('answer', { lesson, attempt: 'attempt-2', question: second.question.id, response: '20', confidence: 2, hints: 0, helped: false })).data).toMatchObject({ mark: { result: 'right' }, level: 'learning' })
+    const talk = now.data.lesson.steps[3].question.id
+    expect((await call('answer', { lesson, attempt: 'attempt-3', question: talk, response: 'Loss means the net is full so send less', hints: 0, helped: false })).data).toMatchObject({ waiting: true })
+    expect((await call('next_step', { student, intent: 'teach', lesson })).text).toMatch(/WAITING FOR YOU[\s\S]*send less/)
+    expect((await call('grade_answer', { student, lesson, question: talk, covered: [true] })).error).toBe(true)
+    expect((await call('grade_answer', { student, lesson, question: talk, covered: [true, true] })).text).toMatch(/right[\s\S]*practised/)
+    expect((await call('grade_answer', { student, lesson, question: talk, covered: [true, true] })).text).toContain('no answer to grade')
+
+    time += 3 * 86_400_000
+    const back = await call('next_step', { student, intent: 'resume' })
+    expect(back.text).toContain('NEXT MOVE: review')
+    const quiz = await call('teach', { student, title: 'Again', purpose: 'review', ideas: ['congestion controls'], steps: [{ kind: 'check', say: 'q', question: { ask: 'A call centre is swamped. By the same idea, new calls should be ___', because: 'b', newContext: true, answer: { type: 'blank', accept: ['reduced', 'fewer'] } } }] })
+    const l2 = lessonIn(quiz.text)
+    const q2 = (await call('get_lesson', { lesson: l2 })).data.lesson.steps[0].question.id
+    expect((await call('answer', { lesson: l2, attempt: 'attempt-4', question: q2, response: 'Reduced', hints: 0, helped: false })).data.level).toBe('proven')
+  })
+
+  it('reads files, checks quotes and builds a ranked map', async () => {
+    const student = codeIn((await call('next_step', { intent: 'teach', course: 'Nets', has_material: true })).text)
+    const upload = (await call('add_files', { student, course: 'Nets' })).data.upload
+    const pdf = file('Lecture 1.pdf', 'Congestion window\nThe congestion window is cut in half after a loss.', 'Slow start\nSlow start doubles the congestion window each round.')
+    expect((await call('save_pages', { upload, course: 'Nets', file: pdf })).data).toMatchObject({ pages: 2 })
+    expect((await call('save_pages', { upload, course: 'Nets', file: { ...pdf, name: 'copy.pdf' } })).data.note).toContain('same content')
+    expect((await call('read_material', { student })).text).toMatch(/Lecture 1\.pdf[\s\S]*congestion window/)
+    expect((await call('read_material', { student, search: 'slow start doubles' })).text).toContain('page 2')
+    expect((await call('read_material', { student, pages: [1] })).text).toContain('cut in half')
+    const map = await call('save_ideas', { student, course: 'Nets', ideas: [
+      { name: 'Slow start', gist: 'Doubling', needs: ['Congestion window'], quotes: [{ file: 'Lecture 1.pdf', page: 1, text: 'Slow start doubles the congestion window' }, { file: 'Lecture 1.pdf', page: 1, text: 'invented words that are nowhere' }] },
+      { name: 'Congestion window', gist: 'How much may be in flight', kind: 'formula' },
+    ] })
+    expect(map.text).toMatch(/Path \(\d+ min\): Congestion window → Slow start/)
+    expect(map.text).toContain('quote removed')
+    const shown = await call('show', { student, what: 'map', course: 'Nets' })
+    const drawn = (await call('get_lesson', { lesson: lessonIn(shown.text) })).data.lesson
+    expect(drawn.steps[0].visual).toMatchObject({ type: 'map', links: [{ from: 'congestion-window', to: 'slow-start' }] })
+    const page = await call('teach', { student, title: 'The page', steps: [{ kind: 'explain', say: 'x', visual: { type: 'page', file: 'lecture 1.pdf', page: 1, marks: ['cut in half after a loss'] }, sources: [{ file: 'Lecture 1.pdf', page: 2, text: 'cut in half after a loss' }] }] })
+    const lesson = (await call('get_lesson', { lesson: lessonIn(page.text) })).data.lesson
+    expect(lesson.steps[0].sources[0]).toMatchObject({ page: 1, match: 'exact' })
+    expect((await call('get_page', { lesson: lesson.id, file: 'Lecture 1.pdf', page: 1 })).data.lines).toHaveLength(2)
+    await call('delete_everything', { upload, sure: true })
+    expect((await call('read_material', { student })).error).toBe(true)
+  })
+
+  it('keeps students apart and explains mistakes', async () => {
+    expect((await call('teach', { title: 'x', steps: [{ kind: 'explain', say: 'x' }] })).text).toContain('next_step first')
+    expect((await call('next_step', { intent: 'resume', student: newCode() })).text).toContain('No saved progress')
+    expect((await call('next_step', { intent: 'resume', student: 'profx-1' })).text).toContain('not complete')
+    expect((await call('get_lesson', { lesson: 'aaaaaaaaaaaaaaaaaaaa' })).error).toBe(true)
+    const student = codeIn((await call('next_step', { intent: 'teach', topic: 'x' })).text)
+    expect((await call('teach', { student, title: 'x', steps: [{ kind: 'try', say: 'x' }] })).text).toContain('needs a question')
+    expect((await call('show', { student, what: 'map' })).text).toContain('at least two ideas')
+  })
+  it('never keeps the code itself', async () => {
+    const student = codeIn((await call('next_step', { intent: 'teach', topic: 'x' })).text)
+    const { DatabaseSync } = await import('node:sqlite')
+    expect(DatabaseSync).toBeDefined()
+    expect(await store.get(student, 'student', student)).toBeUndefined()
+  })
+})
+
+it('answers a health check and refuses other addresses', async () => {
+  const base = url().replace('/mcp', '')
+  expect(await (await fetch(`${base}/health`)).text()).toBe('ok')
+  expect((await fetch(`${base}/other`)).status).toBe(404)
+  expect((await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(4_000_001) })).status).toBe(413)
+})
+it('slows down a flood and lets it recover', () => {
+  let t = 0
+  const allow = limiter(3, () => t)
+  expect([1, 2, 3, 4].map(() => allow('a'))).toEqual([true, true, true, false])
+  expect(allow('b')).toBe(true)
+  t = 30_000
+  expect(allow('a')).toBe(true)
+})
+it('works out the screen address', () => expect(screenDomain('https://x.dev/mcp')).toMatch(/^[0-9a-f]{32}\.claudemcpcontent\.com$/))
