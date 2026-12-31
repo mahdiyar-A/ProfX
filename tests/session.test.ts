@@ -252,11 +252,12 @@ describe('a whole session', () => {
     expect((await say(a!, [true], 'it halves')).result).toBe('right')
     // Code decides on a number, whatever the teacher thought.
     expect((await say(c!, [true], '1')).result).toBe('wrong')
-    expect((await (await s.room()).attempts()).at(-1)!.mistake).toBe('starts over')
+    expect((await (await s.room()).attempts()).find((x) => x.question === c)!.mistake).toBe('starts over')
     await expect(say(b!, [true])).rejects.toThrow('on the screen')
     await s.answer(lesson.id, 1, false)
     await say(b!, [true], 'it halves')
-    expect((await (await s.room()).attempts()).at(-1)).toMatchObject({ result: 'right', helped: true })
+    // Found by its question: two answers can share a millisecond.
+    expect((await (await s.room()).attempts()).filter((x) => x.question === b)).toContainEqual(expect.objectContaining({ result: 'right', helped: true }))
   })
 
   it('remembers that someone cannot see the board', async () => {
