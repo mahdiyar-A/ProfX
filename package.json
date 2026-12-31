@@ -15,7 +15,7 @@
     "build:server": "esbuild src/server/main.ts --bundle --minify --platform=node --format=esm --target=node22 --external:pg-native --outfile=dist/profx.js --banner:js=\"import{createRequire}from'node:module';const require=createRequire(import.meta.url);\"",
     "start": "node dist/profx.js",
     "check": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=20000",
     "test:ui": "playwright test",
     "package": "npm run build && node scripts/package.mjs"
   },

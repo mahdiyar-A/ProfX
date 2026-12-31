@@ -17,6 +17,8 @@ export type Attempt = {
   newContext: boolean
   guessable: boolean
   answer?: string
+  /** From seeing the question to answering it, when the screen knows. */
+  seconds?: number
 }
 
 export type IdeaState = { level: Level; due?: string; isDue: boolean; unaided: number; tries: number }

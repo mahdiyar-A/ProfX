@@ -8,7 +8,7 @@ import { plain } from '../shared/words.ts'
 import { digest, fold, type Digest } from './digest.ts'
 import { checkQuote, IdeaInput, keyOf, mergeIdeas, type Idea } from './ideas.ts'
 import { Conflict, type Doc, type Kind, type Store } from './store.ts'
-import { calibration, falseConfidence, patterns, stateOf, type Attempt, type IdeaState } from './student.ts'
+import { alone, calibration, falseConfidence, patterns, stateOf, type Attempt, type IdeaState } from './student.ts'
 import { repair } from './guide.ts'
 import type { Kind as IdeaKind, SituationName } from './teaching.ts'
 
@@ -16,6 +16,8 @@ export type Profile = { goal?: string; language?: string; level?: Situation['lev
 /** Time runs per course: `until` is when this sitting ends, `deadline` is the test. */
 type Times = Record<string, { until?: string; deadline?: string }>
 type Student = { seen: string; profile: Profile; recent: (Situation['recent'][number] & { at: string; after?: string; said?: IdeaKind })[]; current?: string; times?: Times; /** Said for one course, so it does not colour the others. '' is what they said without naming one. */ facts?: Record<string, Pick<Profile, 'goal' | 'level'> & { at: string }> }
+/** Said at most once in a sitting, however long it gets. */
+const ONCE: MoveKind[] = ['park_it', 'take_a_break', 'zoom_out']
 /** Moves older than this belong to another sitting. */
 const SITTING = 6 * 3_600_000
 export type SavedLesson = Lesson & {
@@ -320,6 +322,7 @@ export class Room {
     const worst = [...counted].sort((a, b) => cost(b) - cost(a))[0]
     // The basic that is being fixed comes before what rests on it.
     const fixing = recent.findLast((m) => m.kind === 'fix_basic')?.idea
+    const lost = !!ask.noticed?.some((n) => n === 'dont_know' || n === 'too_hard')
     // An idea is still open when the last answer on it was wrong, even if another idea went well afterwards.
     const open = answers.filter((a) => a.result !== 'right' && answers.findLast((b) => b.idea === a.idea) === a).sort((a, b) => Number(b.idea === fixing) - Number(a.idea === fixing) || cost(b) - cost(a) || b.at.localeCompare(a.at))[0]
     const isWaiting = (q: string) => !!said?.waiting.some((w) => w.question === q)
@@ -331,6 +334,8 @@ export class Room {
     const back = said && asked && parked.has(asked.id) ? undefined : asked
     const left = ask.intent === 'resume' && !wanted && !said ? attempts.findLast((a) => !parked.has(a.idea) && ideas.some((i) => i.id === a.idea))?.idea : undefined
     const focus = (answered && ideas.find((i) => i.id === answered.idea)) ?? back ?? ideas.find((i) => i.id === left)
+      // "I don't know" before any answer is about the lesson in front of them.
+      ?? (lost && said ? ideas.find((i) => !parked.has(i.id) && said.ideas.some((x) => x.id === i.id)) : undefined)
     const lessonOpen = !!said && questions.length > 0 && ['teach', 'resume', 'unclear'].includes(ask.intent) && !ask.noticed?.length && !said.waiting.length && !attempts.some((a) => a.lesson === said.id) && (!wanted || said.ideas.some((i) => i.id === asked?.id))
     // A topic that is not on the map yet is new, however full the map is. For a whole course the topic only describes the request.
     const whole = !!ask.course && ['catchup', 'exam', 'map', 'resume', 'cheatsheet'].includes(ask.intent)
@@ -338,17 +343,20 @@ export class Room {
     const noticed = [...new Set([...(ask.noticed ?? []), ...((student.profile.access ?? []) as SituationName[])])]
     const move = decide({
       now: this.now(), intent: ask.intent, noticed, graded: ask.graded ?? 'unknown', hasMaterial: !!ask.hasMaterial || own.length > 0,
-      ideas: about, attempts, recent, level: level ?? (attempts.length ? 'some' : 'beginner'), justAnswered: !!ask.justAnswered || (!!answered && focus?.id === answered.idea), ...(quizzed && { quizzed }), quizOpen: testing && isTest && !finished, lessonOpen,
+      ideas: about, attempts, recent, quiet: !!ask.peek || (isTest && !finished),
+      // Only what they did alone, in this course, says they are past the start.
+      level: level ?? (attempts.some((a) => a.result === 'right' && alone(a) && a.confidence !== 1 && about.some((i) => i.id === a.idea)) ? 'some' : 'beginner'),
+      justAnswered: !!ask.justAnswered || (!!answered && focus?.id === answered.idea), ...(quizzed && { quizzed }), quizOpen: testing && isTest && !finished, lessonOpen,
       ...times,
       ...(focus && { focus }), ...(ask.topic && { topic: ask.topic }), ...(ask.kind && { kind: ask.kind }),
     })
     // Asking twice after the same answer gives one move.
     const after = `${attempts.length}:${attempts.at(-1)?.id ?? ''}`
     const before = recent.at(-1)
-    if (!ask.peek && !(attempts.length && before?.kind === move.kind && before.idea === move.idea && before.after === after)) await this.change<Student>('student', this.owner, (s) => {
-      const moves = [...s.recent, { at: this.now(), after, kind: move.kind as MoveKind, ...(move.idea && { idea: move.idea }), ...(ask.kind && { said: ask.kind }) }]
-      // A parked idea stays parked for the whole sitting, however long that gets.
-      return { ...s, recent: moves.filter((m, i) => i >= moves.length - 12 || (m.kind === 'park_it' && Date.parse(m.at) > Date.parse(this.now()) - SITTING)) }
+    // Saying "I don't know" again is news, although no answer was saved.
+    if (!ask.peek && !(attempts.length && !lost && before?.kind === move.kind && before.idea === move.idea && before.after === after)) await this.change<Student>('student', this.owner, (s) => {
+      const moves = [...s.recent, { at: this.now(), after, kind: move.kind as MoveKind, ...(move.idea && { idea: move.idea }), ...(move.then && { then: move.then }), ...(ask.kind && { said: ask.kind }) }]
+      return { ...s, recent: moves.filter((m, i) => i >= moves.length - 12 || (ONCE.includes(m.kind) && Date.parse(m.at) > Date.parse(this.now()) - SITTING)) }
     })
     if (move.kind === 'debrief' && said && !quizzed?.waiting) await this.change<SavedLesson>('lesson', said.id, (l) => ({ ...l, debriefed: true }))
     return move
@@ -546,7 +554,7 @@ export class Room {
     throw new Problem(`There is no question "${id}" in this lesson.`)
   }
 
-  async answer(lessonId: string, input: { attempt: string; question: string; response: unknown; confidence?: 1 | 2 | 3; hints: number; helped: boolean }): Promise<{ mark: Mark; state?: IdeaState; move?: Move; waiting?: true; trace?: { from: string; to: string; level: IdeaState['level'] } }> {
+  async answer(lessonId: string, input: { attempt: string; question: string; response: unknown; confidence?: 1 | 2 | 3; hints: number; helped: boolean; seconds?: number }): Promise<{ mark: Mark; state?: IdeaState; move?: Move; waiting?: true; trace?: { from: string; to: string; level: IdeaState['level'] } }> {
     const { lesson } = await this.lesson(lessonId)
     const { step, question } = this.question(lesson, input.question)
     if (question.answer.type === 'explain') {
@@ -557,7 +565,7 @@ export class Room {
     }
     const mark = score(question, input.response)
     if (mark.result === 'ungraded') return { mark }
-    await this.record({ id: input.attempt, lesson: lessonId, question: input.question, idea: question.idea!, result: mark.result, hints: input.hints, helped: input.helped || step.rescue?.question?.id === input.question, newContext: question.newContext, guessable: guessable(question.answer), answer: JSON.stringify(input.response).slice(0, 300), ...(mark.mistake && { mistake: mark.mistake }), ...(input.confidence && { confidence: input.confidence }) })
+    await this.record({ id: input.attempt, lesson: lessonId, question: input.question, idea: question.idea!, result: mark.result, hints: input.hints, helped: input.helped || step.rescue?.question?.id === input.question, newContext: question.newContext, guessable: guessable(question.answer), answer: JSON.stringify(input.response).slice(0, 300), ...(mark.mistake && { mistake: mark.mistake }), ...(input.confidence && { confidence: input.confidence }), ...(input.seconds !== undefined && { seconds: input.seconds }) })
     // The screen shows no moves, so this one is not made until the teacher asks.
     const after = await this.after(question.idea!, { intent: 'teach', peek: true, ...(lesson.course && { course: lesson.course }) })
     return { mark, ...after, ...(after.move.kind === 'fix_basic' && lesson.purpose !== 'exam' && { trace: await this.trace(question.idea!, after.move.idea!) }) }

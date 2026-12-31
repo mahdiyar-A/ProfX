@@ -44,6 +44,13 @@ export const SITUATIONS = {
   expert: { do: 'Be dense and precise. Start where it gets difficult.', never: 'Open with an analogy.' },
   child: { do: 'Short, concrete and safe for their age.', never: 'Ask for personal details.' },
   off_topic: { do: 'One short friendly reply, then offer the next step.', never: 'Scold.' },
+  tired: { do: 'Believe them. Keep it to one short thing they already know, or save their place and stop.', never: 'Start a new idea.' },
+  slip: { do: 'They know this and slipped. Point at the line and let them fix it.', never: 'Explain the idea again.' },
+  overloaded: { do: 'Stop adding. Go back to one idea with fewer symbols, and tie together what they already have.', never: 'Introduce another term.' },
+  lost_thread: { do: 'Say in two lines what this is for, what they have so far and where it leads. Then go on.', never: 'Carry on as if they had not asked.' },
+  side_detail: { do: 'Answer the detail in two lines, offer to come back to it later, and return to what they are working on.', never: 'Open a lesson on the detail.' },
+  exam_form: { do: 'They know the idea but lose marks on the form. Practise that: what the question asks for, how to lay out the answer, where the marks are.', never: 'Teach the idea again.' },
+  whole_subject: { do: 'Start with the first idea on the map, not with an overview of everything.', never: 'Squeeze a whole subject into one lesson.' },
   // access and language
   cannot_see: { do: 'Teach fully in words. Say formulas aloud in full. Describe what a picture would show and what changes in it.', never: 'Say "as you can see" or rely on colour.' },
   second_language: { do: 'Short sentences. Give key terms in both languages. Keep the ideas at full level.', never: 'Simplify the ideas themselves.' },

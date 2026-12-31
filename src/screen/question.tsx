@@ -6,7 +6,7 @@ import { AnswerView, answerText, finished, Slot } from './answers.tsx'
 import { rich, Text } from './text.tsx'
 
 export type Confidence = 1 | 2 | 3
-export type Try = { attempt: string; question: string; response: unknown; confidence?: Confidence; hints: number; helped: boolean; result: Result }
+export type Try = { attempt: string; question: string; response: unknown; confidence?: Confidence; hints: number; helped: boolean; /** From seeing it to answering it. */ seconds: number; result: Result }
 /** What is known about a question, from this visit or an earlier one. */
 export type Known = { result: Result; helped: boolean; over: boolean; waiting?: boolean; unsent?: boolean; confidence?: Confidence; /** What they answered last. */ given?: unknown }
 
@@ -37,6 +37,7 @@ export function QuestionView({ q, kind, known, exam, helped, onTry, onOver, onSt
   const [checked, setChecked] = useState(false)
   const [note, setNote] = useState('')
   const [shown, setShown] = useState(false)
+  const seen = useRef(Date.now())
   const last = tries.at(-1)
   const a = q.answer
   const own = a.type === 'explain'
@@ -58,7 +59,7 @@ export function QuestionView({ q, kind, known, exam, helped, onTry, onOver, onSt
     const m = own ? { result: 'ungraded' as const, say: undefined } : score(q, value)
     if (!own && m.result === 'ungraded') return setNote(m.say ?? 'Finish your answer first.')
     setNote('')
-    const t: Try = { attempt: crypto.randomUUID(), question: q.id!, response: value, hints, helped: helped || tries.length > 0 || !!known, result: m.result, ...(confidence && { confidence }) }
+    const t: Try = { attempt: crypto.randomUUID(), question: q.id!, response: value, hints, helped: helped || tries.length > 0 || !!known, seconds: Math.min(86_400, Math.max(0, Math.round((Date.now() - seen.current) / 1000))), result: m.result, ...(confidence && { confidence }) }
     setTries((all) => [...all, t])
     setChecked(true)
     onTry(t)
@@ -97,7 +98,7 @@ export function QuestionView({ q, kind, known, exam, helped, onTry, onOver, onSt
           {checked ? (
             <>
               <button className="quiet" onClick={() => { if (onStuck) onStuck(); else setShown(true) }}>{onStuck ? 'Show it another way' : 'Show the answer'}</button>
-              <button className="main" onClick={() => { setChecked(false); if (hints < q.hints.length) setHints(hints + 1) }}>{hints < q.hints.length ? 'Hint and try again' : 'Try again'}</button>
+              <button className="main" onClick={() => { setChecked(false); seen.current = Date.now(); if (hints < q.hints.length) setHints(hints + 1) }}>{hints < q.hints.length ? 'Hint and try again' : 'Try again'}</button>
             </>
           ) : asksSure ? (
             <div className="sure" role="group" aria-label="How sure are you? This also checks your answer">
