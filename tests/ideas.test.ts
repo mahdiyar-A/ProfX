@@ -26,6 +26,13 @@ describe('quotes', () => {
     expect(quote('It grows by 9 each round')).toMatchObject({ ok: false })
     expect(quote('IP does guarantee delivery of packets across the network layer', 2)).toMatchObject({ ok: false })
   })
+  const on = (page: string, text: string) => checkQuote({ file: 'p', page: 1, text }, [file('p', page)]).ok
+  it.each([
+    ['The dose is 1.5 mg each day', 'dose is 15 mg'], ['The result is -5 volts', 'result is 5 volts'], ['here a ≠ b holds', 'a = b holds'], ['when x ≤ 5 we stop', 'x ≥ 5 we stop'],
+    ['Wash the sample before you heat the tube slowly', 'Wash the sample after you heat the tube slowly'], ['این روش برای داده های بزرگ مناسب نیست و کند است', 'این روش برای داده های بزرگ مناسب و کند است'],
+    ['جمعیت این شهر در آن سال ۲۵۰۰۰ نفر بوده است', 'جمعیت این شهر در آن سال ۹۵۰۰۰ نفر بوده است'],
+  ])('refuses a changed meaning: %s', (page, text) => expect(on(page, text)).toBe(false))
+  it.each([['prices in-\ncrease every year', 'prices increase every year'], ['the cell’s wall is thin', "the cell's wall is thin"], ['این يک متن است', 'این یک متن است'], ['efﬁcient markets', 'efficient markets'], ['光合作用在叶绿体中进行', '光合作用在叶绿体']])('accepts the same words: %s', (page, text) => expect(on(page, text)).toBe(true))
   it('explains a wrong file or page', () => {
     expect(quote('x y z', 1, 'nope.pdf')).toMatchObject({ ok: false, why: expect.stringContaining('Lecture 3.pdf') })
     expect(quote('x y z', 9)).toMatchObject({ ok: false, why: expect.stringContaining('no page 9') })
@@ -40,6 +47,11 @@ describe('the course map', () => {
     const second = mergeIdeas(first.ideas, [input({ name: 'cwnd', gist: 'better', mistakes: [{ wrong: 'a', fix: 'b' }] })], files)
     expect(second.ideas).toHaveLength(1)
     expect(second.ideas[0]).toMatchObject({ name: 'Congestion window', gist: 'better' })
+  })
+  it('keeps names apart that only look alike', () => {
+    expect(keyOf('Vitamin A')).not.toBe(keyOf('Vitamin'))
+    expect(keyOf('がん')).not.toBe(keyOf('かん'))
+    expect(mergeIdeas([], [input({ name: 'Énergie' })], [file('f', 'une énergie', 'énergie', 'énergie')]).ideas[0]!.importance.score).toBe(1)
   })
   it('links ideas by name in any order, refuses loops and says what is missing', () => {
     const { ideas, notes } = mergeIdeas([], [input({ name: 'TCP', needs: ['IP', 'Magic'] }), input({ name: 'IP', needs: ['TCP'] })], files)

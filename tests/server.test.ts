@@ -121,6 +121,12 @@ describe('over a real connection', () => {
     expect((await call('read_material', { student })).error).toBe(true)
   })
 
+  it('does not drag a new topic into an old course', async () => {
+    const student = codeIn((await call('next_step', { intent: 'teach', topic: 'tcp' })).text)
+    await call('save_ideas', { student, course: 'Nets', ideas: [{ name: 'TCP', gist: 'g' }] })
+    expect((await call('next_step', { student, intent: 'teach', topic: 'photosynthesis' })).text).toMatch(/start with photosynthesis/i)
+    expect((await call('next_step', { student, intent: 'teach', topic: 'Nets', course: 'Nets' })).text).toContain('on "tcp"')
+  })
   it('keeps students apart and explains mistakes', async () => {
     expect((await call('teach', { title: 'x', steps: [{ kind: 'explain', say: 'x' }] })).text).toContain('next_step first')
     expect((await call('next_step', { intent: 'resume', student: newCode() })).text).toContain('No saved progress')

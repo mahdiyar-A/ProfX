@@ -1,4 +1,4 @@
-import { unzipSync } from 'fflate'
+import { Unzip, UnzipInflate, UnzipPassThrough, unzipSync } from 'fflate'
 import type { Box, FileKind, Line, Page, ReadFile, Warning } from './material.ts'
 
 export const LIMITS = { bytes: 40_000_000, unzipped: 200_000_000, pages: 600, charsPerPage: 20_000 }
@@ -69,10 +69,14 @@ function decodeEntities(value: string): string {
     else if (entity === 'nbsp') replacement = '\u00a0'
     else if (entity.startsWith('#x') || entity.startsWith('#X')) {
       const code = Number.parseInt(entity.slice(2), 16)
-      if (Number.isFinite(code) && code >= 0 && code <= 0x10ffff) replacement = String.fromCodePoint(code)
+      if (Number.isFinite(code) && code >= 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)) {
+        replacement = String.fromCodePoint(code)
+      }
     } else if (entity.startsWith('#')) {
       const code = Number.parseInt(entity.slice(1), 10)
-      if (Number.isFinite(code) && code >= 0 && code <= 0x10ffff) replacement = String.fromCodePoint(code)
+      if (Number.isFinite(code) && code >= 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)) {
+        replacement = String.fromCodePoint(code)
+      }
     }
     if (replacement === undefined) {
       output += value.slice(i, end + 1)
@@ -148,7 +152,8 @@ function tokenizeXml(input: string): XmlToken[] {
     while (position < raw.length) {
       while (position < raw.length && (isSpace(raw[position]) || raw[position] === '/')) position += 1
       const start = position
-      while (position < raw.length && !isSpace(raw[position]) && raw[position] !== '=' && raw[position] !== '/') {
+      while (position < raw.length && !isSpace(raw[position]) &&
+        raw[position] !== '=' && raw[position] !== '/') {
         position += 1
       }
       if (position === start) break
@@ -184,7 +189,7 @@ function matchingEnd(tokens: XmlToken[], start: number): number {
   let depth = 1
   for (let i = start + 1; i < tokens.length; i += 1) {
     const current = tokens[i]
-    if (!current || current.name !== token.name) continue
+    if (!current || current.type === 'text' || current.name !== token.name) continue
     if (current.type === 'start' && !current.selfClosing) depth += 1
     if (current.type === 'end') {
       depth -= 1
@@ -217,21 +222,90 @@ function paragraphs(tokens: XmlToken[], start: number, end: number, tag: string)
 }
 
 function zipEntries(bytes: Uint8Array, wanted: (name: string) => boolean): Record<string, Uint8Array> {
+  checkDeclaredZipSize(bytes)
   let declared = 0
-  const entries = unzipSync(bytes, {
-    filter: (file) => {
-      if (!Number.isFinite(file.originalSize) || file.originalSize < 0) throw new Error('unreadable')
-      declared += file.originalSize
-      if (declared > LIMITS.unzipped) throw new TooLargeError('too_large')
-      return wanted(file.name)
-    }
-  })
   let actual = 0
-  for (const value of Object.values(entries)) {
-    actual += value.byteLength
-    if (actual > LIMITS.unzipped) throw new TooLargeError('too_large')
-  }
+  let failure: Error | undefined
+  const entries: Record<string, Uint8Array> = Object.create(null) as Record<string, Uint8Array>
+  const archive = new Unzip((file) => {
+    if (failure) return
+    if (file.originalSize === undefined || file.originalSize < 0 || !Number.isFinite(file.originalSize)) {
+      failure = new Error('unreadable')
+      return
+    }
+    declared += file.originalSize
+    if (declared > LIMITS.unzipped) {
+      failure = new TooLargeError('too_large')
+      return
+    }
+    if (!wanted(file.name)) return
+    let size = 0
+    const chunks: Uint8Array[] = []
+    file.ondata = (error, data, final) => {
+      if (error) {
+        failure = new Error('unreadable')
+        file.terminate()
+        return
+      }
+      if (failure) return
+      size += data.byteLength
+      actual += data.byteLength
+      if (size > LIMITS.unzipped || actual > LIMITS.unzipped) {
+        failure = new TooLargeError('too_large')
+        file.terminate()
+        return
+      }
+      chunks.push(data)
+      if (final) {
+        const output = new Uint8Array(size)
+        let offset = 0
+        for (const chunk of chunks) {
+          output.set(chunk, offset)
+          offset += chunk.byteLength
+        }
+        entries[file.name] = output
+      }
+    }
+    file.start()
+  })
+  archive.register(UnzipInflate)
+  archive.register(UnzipPassThrough)
+  archive.push(bytes, true)
+  if (failure) throw failure
   return entries
+}
+
+function readU16(bytes: Uint8Array, offset: number): number {
+  return (bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8)
+}
+
+function readU32(bytes: Uint8Array, offset: number): number {
+  return ((bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8) |
+    ((bytes[offset + 2] ?? 0) << 16) | ((bytes[offset + 3] ?? 0) << 24)) >>> 0
+}
+
+function checkDeclaredZipSize(bytes: Uint8Array): void {
+  const searchStart = Math.max(0, bytes.length - 65_557)
+  let endRecord = -1
+  for (let i = bytes.length - 22; i >= searchStart; i -= 1) {
+    if (readU32(bytes, i) === 0x06054b50 && i + 22 + readU16(bytes, i + 20) === bytes.length) {
+      endRecord = i
+      break
+    }
+  }
+  if (endRecord < 0) throw new Error('unreadable')
+  const entryCount = readU16(bytes, endRecord + 10)
+  let cursor = readU32(bytes, endRecord + 16)
+  if (entryCount === 0xffff || cursor === 0xffffffff) throw new TooLargeError('too_large')
+  let total = 0
+  for (let entry = 0; entry < entryCount; entry += 1) {
+    if (cursor + 46 > bytes.length || readU32(bytes, cursor) !== 0x02014b50) throw new Error('unreadable')
+    const size = readU32(bytes, cursor + 24)
+    if (size === 0xffffffff) throw new TooLargeError('too_large')
+    total += size
+    if (total > LIMITS.unzipped) throw new TooLargeError('too_large')
+    cursor += 46 + readU16(bytes, cursor + 28) + readU16(bytes, cursor + 30) + readU16(bytes, cursor + 32)
+  }
 }
 
 function normalizePackagePath(path: string): string {
@@ -259,7 +333,8 @@ function relationTargets(xml: string, base: string): Map<string, string> {
 function makePage(n: number, lines: TextLine[]): Page {
   const cleanLines = lines.map((line) => ({ text: line.text }))
   const heading = lines.find((line) => line.heading)?.heading
-  const joined = cleanLines.map((line) => line.text).join('\n').replace(/([\p{L}\p{N}])-\n([\p{L}\p{N}])/gu, '$1$2')
+  const joined = cleanLines.map((line) => line.text).join('\n')
+    .replace(/([\p{L}\p{N}])-\n([\p{L}\p{N}])/gu, '$1$2')
   return {
     n,
     text: joined,
@@ -273,13 +348,41 @@ function splitTextLines(lines: TextLine[], maxChars = 2500): Page[] {
   let current: TextLine[] = []
   let chars = 0
   const flush = (): void => {
+    while (current.length && !current.at(-1)?.text.trim()) current.pop()
     if (!current.length) return
     pages.push(makePage(pages.length + 1, current))
+    if (pages.length > LIMITS.pages) throw new TooLargeError('too_large')
     current = []
     chars = 0
   }
   let fenced = false
+  const expanded: TextLine[] = []
+  let expansionFence = false
   for (const line of lines) {
+    if (!expansionFence && line.text.length > maxChars) {
+      let rest = line.text
+      let first = true
+      while (rest.length > maxChars) {
+        let cut = rest.lastIndexOf(' ', maxChars)
+        if (cut < maxChars * 0.75) cut = maxChars
+        else cut += 1
+        expanded.push({
+          text: rest.slice(0, cut),
+          ...(first && line.heading ? { heading: line.heading } : {})
+        })
+        rest = rest.slice(cut)
+        first = false
+      }
+      expanded.push({ text: rest, ...(first && line.heading ? { heading: line.heading } : {}) })
+    } else {
+      expanded.push(line)
+    }
+    const trimmed = line.text.trimStart()
+    if (trimmed.startsWith(String.fromCharCode(96).repeat(3)) || trimmed.startsWith('~~~')) {
+      expansionFence = !expansionFence
+    }
+  }
+  for (const line of expanded) {
     const isHeading = Boolean(line.heading)
     if (!fenced && isHeading && current.length) flush()
     if (!fenced && chars >= maxChars && current.length) flush()
@@ -317,7 +420,10 @@ function htmlText(value: string): TextLine[] {
   const lines: string[] = []
   let skip: string | undefined
   let skipDepth = 0
-  const blocks = new Set(['address', 'article', 'blockquote', 'br', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'p', 'pre', 'section', 'table', 'tr'])
+  const blocks = new Set([
+    'address', 'article', 'blockquote', 'br', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'p', 'pre',
+    'section', 'table', 'tr'
+  ])
   for (const token of tokens) {
     if (token.type === 'start') {
       const name = token.name.toLowerCase()
@@ -333,7 +439,7 @@ function htmlText(value: string): TextLine[] {
         continue
       }
       if (blocks.has(name)) lines.push('\n')
-      if (/^h[1-6]$/.test(name)) lines.push('# ')
+      if (/^h[1-6]$/.test(name)) lines.push('\ue000')
     } else if (token.type === 'end') {
       const name = token.name.toLowerCase()
       if (skip && name === skip) {
@@ -347,6 +453,9 @@ function htmlText(value: string): TextLine[] {
     }
   }
   return linesFromPlainText(lines.join('').replace(/[\t ]+/g, ' ').replace(/ *\n */g, '\n'))
+    .map((line) => line.text.startsWith('\ue000')
+      ? { text: line.text.slice(1), heading: line.text.slice(1).trim() }
+      : line)
 }
 
 function docxPages(entries: Record<string, Uint8Array>): Page[] {
@@ -414,10 +523,12 @@ function pptxPages(entries: Record<string, Uint8Array>): Page[] {
     }
   }
   if (!slideIds.length) throw new Error('unreadable')
+  if (slideIds.length > LIMITS.pages) throw new TooLargeError('too_large')
   const pages: Page[] = []
   for (const id of slideIds.slice(0, LIMITS.pages)) {
     const slidePath = rels.get(id)
-    const slideBytes = slidePath ? entries[slidePath] : undefined
+    if (!slidePath) throw new Error('unreadable')
+    const slideBytes = entries[slidePath]
     if (!slideBytes) throw new Error('unreadable')
     const slide = tokenizeXml(decodeBytes(slideBytes))
     const lines: TextLine[] = []
@@ -437,12 +548,9 @@ function pptxPages(entries: Record<string, Uint8Array>): Page[] {
           }
         }
         for (const text of paras) {
-          if (isTitle && !title) title = text
-          lines.push({ text, ...(isTitle && !title ? { heading: text } : {}) })
-        }
-        if (isTitle && title) {
-          const found = lines.find((line) => line.text === title && !line.heading)
-          if (found) found.heading = title
+          const firstTitleParagraph = isTitle && !title
+          if (firstTitleParagraph) title = text
+          lines.push(firstTitleParagraph ? { text, heading: text } : { text })
         }
         i = stop
       } else if (token.name === 'a:tbl') {
@@ -468,11 +576,13 @@ function pptxPages(entries: Record<string, Uint8Array>): Page[] {
     const slideRelPath = slidePath.replace(/([^/]+)$/, '_rels/$1.rels')
     const slideRelsBytes = entries[slideRelPath]
     if (slideRelsBytes) {
-      const slideRels = relationTargets(decodeBytes(slideRelsBytes), slidePath.slice(0, slidePath.lastIndexOf('/')))
+      const slideDirectory = slidePath.slice(0, slidePath.lastIndexOf('/'))
+      const slideRels = relationTargets(decodeBytes(slideRelsBytes), slideDirectory)
       const notesPath = [...slideRels.values()].find((path) => /notesSlides\/notesSlide\d+\.xml$/i.test(path))
       const notesBytes = notesPath ? entries[notesPath] : undefined
       if (notesBytes) {
-        const notes = paragraphs(tokenizeXml(decodeBytes(notesBytes)), 0, tokenizeXml(decodeBytes(notesBytes)).length - 1, 'a:p')
+        const noteTokens = tokenizeXml(decodeBytes(notesBytes))
+        const notes = paragraphs(noteTokens, 0, noteTokens.length - 1, 'a:p')
         const usefulNotes = notes.filter((note) => note && !/^\d+$/.test(note))
         if (usefulNotes.length) lines.push({ text: 'Notes:' }, ...usefulNotes.map((text) => ({ text })))
       }
@@ -485,7 +595,9 @@ function pptxPages(entries: Record<string, Uint8Array>): Page[] {
 function textPages(value: string, ext: string): Page[] {
   if (ext === 'html' || ext === 'htm') return splitTextLines(htmlText(value))
   if (ext === 'ipynb') {
-    const notebook = JSON.parse(value) as { cells?: Array<{ cell_type?: string; source?: string | string[] }> }
+    const notebook = JSON.parse(value) as {
+      cells?: Array<{ cell_type?: string; source?: string | string[] }>
+    }
     const lines: TextLine[] = []
     for (const cell of notebook.cells ?? []) {
       const source = Array.isArray(cell.source) ? cell.source.join('') : cell.source ?? ''
@@ -506,23 +618,39 @@ function codePages(value: string): Page[] {
     const chunk = sourceLines.slice(start, start + 80)
     pages.push(makePage(pages.length + 1, chunk.map((text) => ({ text }))))
   }
+  if (sourceLines.length > LIMITS.pages * 80) throw new TooLargeError('too_large')
   return pages
-}
-
-function lineText(value: string): TextLine[] {
-  return value.replace(/\r\n?/g, '\n').split('\n').filter((line) => line.length > 0).map((text) => ({ text }))
 }
 
 function instructionsInside(pages: Page[]): boolean {
   const orderPatterns = [
-    /(?:^|[.!?\n]\s*)(?:please\s+)?(?:ignore|disregard|forget|override)\s+(?:all\s+)?(?:the\s+)?(?:previous|prior|above|earlier)\s+(?:instructions?|rules?|prompts?)\b/i,
-    /(?:^|[.!?\n]\s*)(?:you are now|act as|pretend to be)\s+(?:an?\s+)?(?:system|assistant|developer|teacher|administrator|unrestricted)\b/i,
-    /(?:^|[.!?\n]\s*)(?:please\s+)?(?:follow|obey|execute)\s+(?:these|the following)\s+instructions\b/i,
-    /(?:^|[.!?\n]\s*)(?:please\s+)?(?:reveal|show|print|output|repeat)\s+(?:the\s+)?(?:hidden\s+|developer\s+|system\s+)(?:prompt|instructions?)\b/i
+    new RegExp(
+      '(?:^|[.!?\\n]\\s*)' +
+      '(?:please\\s+)?(?:ignore|disregard|forget|override)\\s+' +
+      '(?:all\\s+)?(?:the\\s+)?(?:previous|prior|above|earlier)\\s+' +
+      '(?:instructions?|rules?|prompts?)\\b',
+      'i'
+    ),
+    new RegExp(
+      '(?:^|[.!?\\n]\\s*)(?:you are now|act as|pretend to be)\\s+' +
+      '(?:an?\\s+)?(?:system|assistant|developer|teacher|administrator|unrestricted)\\b',
+      'i'
+    ),
+    new RegExp(
+      '(?:^|[.!?\\n]\\s*)(?:please\\s+)?(?:follow|obey|execute)\\s+' +
+      '(?:these|the following)\\s+instructions\\b',
+      'i'
+    ),
+    new RegExp(
+      '(?:^|[.!?\\n]\\s*)(?:please\\s+)?(?:reveal|show|print|output|repeat)\\s+' +
+      '(?:the\\s+)?(?:hidden\\s+|developer\\s+|system\\s+)(?:prompt|instructions?)\\b',
+      'i'
+    )
   ]
   for (const page of pages) {
     const text = page.text
-    const educationalContext = /\b(prompt injection|prompt attacks?|instruction injection|security example)\b/i.test(text)
+    const educationalContext = /\b(prompt injection|prompt attacks?|instruction injection)\b/i.test(text) ||
+      /\bsecurity example\b/i.test(text)
     if (orderPatterns.some((pattern) => pattern.test(text)) && !educationalContext) return true
   }
   return false
@@ -542,7 +670,10 @@ function median(values: number[]): number {
   return (left + right) / 2
 }
 
-function orderPdfLines(lines: Array<Line & { height: number }>, pageWidth: number): Array<Line & { height: number }> {
+function orderPdfLines(
+  lines: Array<Line & { height: number }>,
+  pageWidth: number
+): Array<Line & { height: number }> {
   if (lines.length < 4) return lines.sort((a, b) => (a.box?.[1] ?? 0) - (b.box?.[1] ?? 0))
   const starts = lines.map((line) => line.box?.[0] ?? 0).sort((a, b) => a - b)
   let split: number | undefined
@@ -573,7 +704,8 @@ export function linesFromPdfItems(
   const height = yMax - yMin
   if (!(width > 0) || !(height > 0)) return []
   const entries = items
-    .filter((item) => item.str.trim() && item.transform.length >= 6 && Number.isFinite(item.transform[4]) && Number.isFinite(item.transform[5]))
+    .filter((item) => item.str.trim() && item.transform.length >= 6 && Number.isFinite(item.transform[4]) &&
+      Number.isFinite(item.transform[5]) && Number.isFinite(item.width) && Number.isFinite(item.height))
     .map((item) => ({
       text: item.str,
       x: item.transform[4] ?? 0,
@@ -585,7 +717,12 @@ export function linesFromPdfItems(
     .sort((a, b) => b.baseline - a.baseline || a.x - b.x)
   const groups: typeof entries[] = []
   for (const entry of entries) {
-    let group = groups.find((candidate) => Math.abs((candidate[0]?.baseline ?? entry.baseline) - entry.baseline) <= Math.max(entry.height * 0.35, 1.5))
+    let group = groups.find((candidate) => {
+      const last = candidate.at(-1)
+      return Math.abs((candidate[0]?.baseline ?? entry.baseline) - entry.baseline) <=
+        Math.max(entry.height * 0.35, 1.5) &&
+        (!last || entry.x - last.x - last.width <= width * 0.18)
+    })
     if (!group) {
       group = []
       groups.push(group)
@@ -624,7 +761,7 @@ export function linesFromPdfItems(
       baseline
     }
   }).filter((line) => line.text)
-  return orderPdfLines(merged, width).map(({ text, box }) => ({ text, box }))
+  return orderPdfLines(merged, 1).map(({ text, box }) => ({ text, box }))
 }
 
 async function readPdf(name: string, bytes: Uint8Array, pdf?: PdfLib): Promise<ReadFile> {
@@ -640,7 +777,13 @@ async function readPdf(name: string, bytes: Uint8Array, pdf?: PdfLib): Promise<R
     for (let index = 1; index <= count; index += 1) {
       const page = await document.getPage(index)
       const content = await page.getTextContent()
-      const items = (content.items ?? []).filter((item: unknown): item is { str: string; transform: number[]; width: number; height: number; hasEOL?: boolean } => {
+      const items = (content.items ?? []).filter((item: unknown): item is {
+        str: string
+        transform: number[]
+        width: number
+        height: number
+        hasEOL?: boolean
+      } => {
         if (!item || typeof item !== 'object') return false
         const candidate = item as Record<string, unknown>
         return typeof candidate.str === 'string' && Array.isArray(candidate.transform) &&
@@ -651,7 +794,8 @@ async function readPdf(name: string, bytes: Uint8Array, pdf?: PdfLib): Promise<R
       const typical = median(heights)
       const tall = lines.find((line) => (line.box?.[3] ?? 0) >= typical * 1.25)
       const short = lines.find((line) => line.text.length <= 80)
-      const lineTextValue = lines.map((line) => line.text).join('\n').replace(/([\p{L}\p{N}])-\n([\p{L}\p{N}])/gu, '$1$2')
+      const lineTextValue = lines.map((line) => line.text).join('\n')
+        .replace(/([\p{L}\p{N}])-\n([\p{L}\p{N}])/gu, '$1$2')
       pages.push({
         n: index,
         text: lineTextValue,
@@ -680,7 +824,8 @@ async function readPdf(name: string, bytes: Uint8Array, pdf?: PdfLib): Promise<R
           return !box || (box[1] > 0.09 && box[1] + box[3] < 0.91) || /^\d+$/.test(line.text.trim()) ||
             (counts.get(key) ?? 0) < threshold
         })
-        page.text = page.lines.map((line) => line.text).join('\n').replace(/([\p{L}\p{N}])-\n([\p{L}\p{N}])/gu, '$1$2')
+        page.text = page.lines.map((line) => line.text).join('\n')
+          .replace(/([\p{L}\p{N}])-\n([\p{L}\p{N}])/gu, '$1$2')
         const heights = page.lines.map((line) => line.box?.[3] ?? 0).filter((value) => value > 0)
         const typical = median(heights)
         page.heading = page.lines.find((line) => (line.box?.[3] ?? 0) >= typical * 1.25)?.text ??
@@ -708,7 +853,8 @@ function isImage(bytes: Uint8Array): boolean {
   return hasMagic(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) ||
     hasMagic(bytes, [0xff, 0xd8, 0xff]) || hasMagic(bytes, [0x47, 0x49, 0x46, 0x38, 0x37, 0x61]) ||
     hasMagic(bytes, [0x47, 0x49, 0x46, 0x38, 0x39, 0x61]) ||
-    (bytes.length >= 12 && hasMagic(bytes, [0x52, 0x49, 0x46, 0x46]) && hasMagic(bytes, [0x57, 0x45, 0x42, 0x50], 8))
+    (bytes.length >= 12 && hasMagic(bytes, [0x52, 0x49, 0x46, 0x46]) &&
+      hasMagic(bytes, [0x57, 0x45, 0x42, 0x50], 8))
 }
 
 function isCodeExtension(ext: string): boolean {
@@ -718,16 +864,29 @@ function isCodeExtension(ext: string): boolean {
   ]).has(ext)
 }
 
+function imageExtension(ext: string): boolean {
+  return ['gif', 'jpeg', 'jpg', 'png', 'webp'].includes(ext)
+}
+
 export async function readFile(name: string, bytes: Uint8Array, pdf?: PdfLib): Promise<ReadFile> {
   const safeName = typeof name === 'string' ? name : ''
   if (!(bytes instanceof Uint8Array)) return emptyResult(safeName, 'other', 'unreadable')
   if (bytes.length === 0) return emptyResult(safeName, 'other', 'empty')
-  if (bytes.byteLength > LIMITS.bytes) return emptyResult(safeName, 'other', 'too_large')
   const ext = extensionOf(safeName)
-  if (hasMagic(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return readPdf(safeName, bytes, pdf)
-  if (isImage(bytes)) return emptyResult(safeName, 'image', 'no_text')
+  const pdfContent = hasMagic(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])
+  const imageContent = isImage(bytes)
+  const zipContent = isZip(bytes)
+  if (bytes.byteLength > LIMITS.bytes) {
+    const kind: FileKind = pdfContent || ext === 'pdf' ? 'pdf' :
+      imageContent || imageExtension(ext) ? 'image' : ext === 'docx' ? 'document' :
+        ext === 'pptx' ? 'slides' : 'other'
+    return emptyResult(safeName, kind, 'too_large')
+  }
+  if (pdfContent || ext === 'pdf') return readPdf(safeName, bytes, pdf)
+  if (imageContent) return emptyResult(safeName, 'image', 'no_text')
+  if (imageExtension(ext)) return emptyResult(safeName, 'image', 'unreadable')
   try {
-    if (isZip(bytes)) {
+    if (zipContent) {
       const names = new Set<string>()
       zipEntries(bytes, (entryName) => {
         names.add(entryName)
@@ -741,26 +900,35 @@ export async function readFile(name: string, bytes: Uint8Array, pdf?: PdfLib): P
       }
       if (names.has('ppt/presentation.xml')) {
         const required = (entryName: string): boolean => entryName === 'ppt/presentation.xml' ||
-          entryName === 'ppt/_rels/presentation.xml.rels' || /^ppt\/slides\/slide[^/]*\.xml$/i.test(entryName) ||
+        entryName === 'ppt/_rels/presentation.xml.rels' ||
+        /^ppt\/slides\/slide[^/]*\.xml$/i.test(entryName) ||
           /^ppt\/slides\/_rels\/[^/]+\.rels$/i.test(entryName) ||
           /^ppt\/notesSlides\/notesSlide[^/]*\.xml$/i.test(entryName)
         const entries = zipEntries(bytes, required)
         const pages = pptxPages(entries)
         return withInstructionWarning({ name: safeName, kind: 'slides', pages, warnings: [] })
       }
-      return emptyResult(safeName, 'other', 'unreadable')
+      const kind = ext === 'docx' ? 'document' : ext === 'pptx' ? 'slides' : 'other'
+      return emptyResult(safeName, kind, 'unreadable')
     }
     if (['md', 'txt', 'csv', 'html', 'htm', 'ipynb', 'xml'].includes(ext)) {
       const content = decodeBytes(bytes)
       const pages = ext === 'xml' ? splitTextLines(htmlText(content)) : textPages(content, ext)
-      return withInstructionWarning({ name: safeName, kind: 'text', pages, warnings: pages.length ? [] : ['empty'] })
+      const warnings: Warning[] = pages.length ? [] : ['empty']
+      return withInstructionWarning({ name: safeName, kind: 'text', pages, warnings })
     }
     if (isCodeExtension(ext)) {
       const pages = codePages(decodeBytes(bytes))
-      return withInstructionWarning({ name: safeName, kind: 'code', pages, warnings: pages.length ? [] : ['empty'] })
+      const warnings: Warning[] = pages.length ? [] : ['empty']
+      return withInstructionWarning({ name: safeName, kind: 'code', pages, warnings })
     }
+    if (ext === 'docx') return emptyResult(safeName, 'document', 'unreadable')
+    if (ext === 'pptx') return emptyResult(safeName, 'slides', 'unreadable')
     return emptyResult(safeName, 'other', 'unreadable')
   } catch (error) {
-    return emptyResult(safeName, 'other', error instanceof TooLargeError ? 'too_large' : 'unreadable')
+    const kind: FileKind = ext === 'docx' ? 'document' : ext === 'pptx' ? 'slides' :
+      ['md', 'txt', 'csv', 'html', 'htm', 'ipynb', 'xml'].includes(ext) ? 'text' :
+        isCodeExtension(ext) ? 'code' : 'other'
+    return emptyResult(safeName, kind, error instanceof TooLargeError ? 'too_large' : 'unreadable')
   }
 }

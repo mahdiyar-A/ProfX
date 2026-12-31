@@ -215,7 +215,9 @@ class Parser {
         validateArgumentCount(token.value, args.length, token.position)
         return { kind: 'call', name: token.value, args, position: token.position }
       }
-      if (Object.hasOwn(constants, token.value)) return { kind: 'number', value: constants[token.value] ?? Number.NaN }
+      if (Object.hasOwn(constants, token.value)) {
+        return { kind: 'number', value: constants[token.value] ?? Number.NaN }
+      }
       return { kind: 'name', value: token.value, position: token.position }
     }
     fail(token.kind === 'eof' ? 'Expected a value' : `Unexpected token "${token.value}"`, token.position)
@@ -227,7 +229,7 @@ function validateArgumentCount(name: string, count: number, position: number): v
   if (name === 'if') valid = count === 3
   else if (['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh', 'exp', 'ln', 'log2', 'sqrt',
     'cbrt', 'abs', 'sign', 'floor', 'ceil', 'round', 'factorial'].includes(name)) valid = count === 1
-  else if (name === 'atan2' || name === 'mod' || name === 'choose' || name === 'poissonpdf') valid = count === 2
+  else if (['atan2', 'mod', 'choose', 'poissonpdf'].includes(name)) valid = count === 2
   else if (name === 'log') valid = count === 1 || count === 2
   else if (name === 'clamp' || name === 'binompdf') valid = count === 3
   else if (name === 'normalpdf' || name === 'normalcdf') valid = count >= 1 && count <= 3
@@ -264,7 +266,8 @@ function erf(value: number): number {
   const sign = value < 0 ? -1 : 1
   const x = Math.abs(value)
   const t = 1 / (1 + 0.3275911 * x)
-  const polynomial = (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t)
+  const polynomial = (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t -
+    0.284496736) * t + 0.254829592) * t)
   return sign * (1 - polynomial * Math.exp(-x * x))
 }
 

@@ -148,7 +148,7 @@ export const Answer = z.discriminatedUnion('type', [
   z.object({ type: z.literal('many'), options: z.array(option).min(3).max(8) }),
   z.object({ type: z.literal('number'), value: expr.describe('A number or a sum such as "120*0.5"'), tolerance: z.number().min(0).optional(), unit: z.string().max(20).optional(), traps: z.array(z.object({ value: expr, mistake: short, say: z.string().max(400) })).max(4).default([]).describe('Wrong results that show a known mistake') }),
   z.object({ type: z.literal('blank'), accept: z.array(z.string().trim().min(1).max(80)).min(1).max(12) }),
-  z.object({ type: z.literal('order'), items: z.array(short).min(3).max(8).describe('In the right order'), before: z.array(z.tuple([z.number().int().min(0), z.number().int().min(0)])).max(20).optional().describe('Only when several orders are right: pairs [a, b] meaning item a must come before item b') }),
+  z.object({ type: z.literal('order'), items: z.array(short).min(3).max(8).describe('In the right order'), before: z.array(z.tuple([z.number().int().min(0), z.number().int().min(0)])).min(1).max(20).optional().describe('Only when several orders are right: pairs [a, b] meaning item a must come before item b') }),
   z.object({ type: z.literal('sort'), groups: z.array(z.string().trim().min(1).max(40)).min(2).max(4), items: z.array(z.object({ text: short, group: z.number().int().min(0) })).min(2).max(10) }),
   z.object({ type: z.literal('spot'), lines: z.array(short).min(3).max(8), wrong: z.number().int().min(0).describe('Index of the one wrong line'), fix: short }),
   z.object({ type: z.literal('explain'), points: z.array(short).min(1).max(5).describe('What a full answer must contain') }),
@@ -250,12 +250,17 @@ export function visualProblems(v: Visual, at: string): Problem[] {
     const twice = duplicates(ids)
     if (twice.length) out.push({ at: where, problem: `the id "${twice.join('", "')}" is used twice` })
   }
+  const reserved = (ids: string[], where: string) => {
+    const taken = ids.filter((n) => ['e', 'pi', 'tau'].includes(n))
+    if (taken.length) out.push({ at: where, problem: `"${taken[0]}" is a fixed number in formulas. Use another name` })
+  }
   const range = (min: number, max: number, where: string) => {
     if (min >= max) out.push({ at: where, problem: 'min must be smaller than max' })
   }
   switch (v.type) {
     case 'plot': {
       const controls = v.controls.map((c) => c.name)
+      reserved([v.x.name, ...controls], `${at}.controls`)
       unique([v.x.name, ...controls], `${at}.controls`)
       range(v.x.min, v.x.max, `${at}.x`)
       if (v.y.min !== undefined && v.y.max !== undefined) range(v.y.min, v.y.max, `${at}.y`)
@@ -296,6 +301,7 @@ export function visualProblems(v: Visual, at: string): Problem[] {
       break
     case 'system': {
       const ids = v.parts.map((p) => p.id)
+      reserved(ids, `${at}.parts`)
       unique(ids, `${at}.parts`)
       refs(ids, v.links.flatMap((l) => [l.from, l.to]), `${at}.links`)
       const uses: [number, number][] = []
@@ -384,7 +390,8 @@ export function questionProblems(q: Question, at: string): Problem[] {
 }
 
 export function near(given: number, right: number, tolerance?: number): boolean {
-  const allowed = tolerance ?? Math.max(Math.abs(right) * 0.01, 1e-9)
+  // A whole number is exact: 1955 is not 1969. Anything else allows for rounding.
+  const allowed = tolerance ?? (Number.isInteger(right) ? 1e-9 : Math.abs(right) * 0.01)
   return Math.abs(given - right) <= allowed + 1e-12
 }
 

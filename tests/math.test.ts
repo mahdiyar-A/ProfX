@@ -70,7 +70,7 @@ describe('formula', () => {
     expect(() => formula('1 = 2')).toThrow(/Unexpected character.*position/)
     expect(() => formula('mystery(1)')).toThrow(/Unknown function.*position/)
     expect(() => formula('sqrt(1, 2)')).toThrow(/Wrong number of arguments.*position/)
-    expect(() => formula('(' + '1+'.repeat(25) + '1' + ')'.repeat(25))).not.toThrow()
+    expect(() => formula('('.repeat(25) + '1' + ')'.repeat(25))).not.toThrow()
     expect(() => formula('('.repeat(51) + '1' + ')'.repeat(51))).toThrow(/Nesting limit.*position/)
     expect(() => formula('1'.repeat(501))).toThrow(/500 characters.*position/)
   })

@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import { Source } from '../shared/lesson.ts'
 import type { ReadFile } from '../shared/material.ts'
+import { plain } from '../shared/words.ts'
 import { fold, guessRole } from './digest.ts'
 import { KINDS } from './teaching.ts'
 
@@ -34,14 +35,12 @@ export type Idea = {
 
 /** "The TCP handshakes" and "TCP handshake" are the same idea. */
 export function keyOf(name: string): string {
-  return name
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}+#]+/gu, ' ')
+  return plain(name)
+    .replace(/[^\p{L}\p{M}\p{N}+#]+/gu, ' ')
     .trim()
     .split(' ')
-    .filter((w, i, all) => all.length === 1 || !['the', 'a', 'an', 'of', 'and'].includes(w))
+    // The last word always stays: "Vitamin A" is not "Vitamin".
+    .filter((w, i, all) => i === all.length - 1 || !['the', 'a', 'an', 'of', 'and'].includes(w))
     .map(fold)
     .join('-')
     .slice(0, 60)
@@ -51,13 +50,18 @@ export function keyOf(name: string): string {
 
 type Flat = { text: string; at: number[] }
 
-/** Letters and digits only, with a way back to the original place. Survives line breaks, hyphens and odd spacing. */
+/** Letters, digits and signs that carry meaning, with a way back to the original place. Survives line breaks, hyphenation and spacing. */
 function flatten(s: string): Flat {
   let text = ''
   const at: number[] = []
   for (let i = 0; i < s.length; ) {
     const ch = String.fromCodePoint(s.codePointAt(i)!)
-    const kept = ch.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}=<>+*/^%]/gu, '')
+    const before = s[i - 1] ?? ' '
+    const after = s[i + ch.length] ?? ' '
+    let kept = plain(ch).replace(/[^\p{L}\p{M}\p{N}\p{Sm}*/^%-]/gu, '')
+    // A hyphen inside or at the end of a word is only spelling. Before a number it is a minus sign.
+    if (kept === '-' && !(/\d/.test(plain(after)) && !/[\p{L}\p{N}]/u.test(before))) kept = ''
+    if (/[.,]/.test(ch) && /\p{Nd}/u.test(before) && /\p{Nd}/u.test(after)) kept = ch
     for (let k = 0; k < kept.length; k++) at.push(i)
     text += kept
     i += ch.length
@@ -132,9 +136,16 @@ function original(text: string, flat: Flat, start: number, end: number): string 
   return text.slice(from, to).replace(/\s+/g, ' ').trim().slice(0, 400)
 }
 
+/** Small words and endings a careful copy may get wrong without changing the claim. Anything else must match. */
+const HARMLESS = new Set('a an the this that these those is are was were be been it its of in on at to for and or as by with from one'.split(' '))
+
 function sameFacts(a: string, b: string): boolean {
-  const facts = (s: string) => (s.toLowerCase().match(/\d+(?:[.,]\d+)*|\b(?:not|no|never|without|cannot|less|more|increases?|decreases?)\b|n['’]t\b/g) ?? []).sort().join(' ')
-  return facts(a) === facts(b)
+  const list = (s: string) =>
+    (plain(s).replace(/(\p{L})-\s*\n?\s*(\p{L})/gu, '$1$2').match(/[\p{L}\p{M}\p{N}']+(?:[.,]\d+)*|[\p{Sm}%]/gu) ?? []).map(fold).filter((w) => !HARMLESS.has(w))
+  const [x, y] = [list(a), list(b)]
+  // The nearest passage can start or end with a cut-off neighbour word, so only the edges may be extra on the page side.
+  const start = y.findIndex((w) => w === x[0])
+  return start >= 0 && start <= 2 && y.length - start - x.length <= 2 && x.every((w, i) => w === y[start + i])
 }
 
 // ---------------------------------------------------------------- building the map
@@ -215,7 +226,7 @@ export function rank(ideas: Idea[], files: readonly ReadFile[]): Idea[] {
     }
     visit(idea.id)
   }
-  const texts = files.map((f) => ({ role: guessRole(f), pages: f.pages.map((p) => ` ${p.text.toLowerCase().replace(/[^\p{L}\p{N}+#]+/gu, ' ').split(' ').map(fold).join(' ')} `) }))
+  const texts = files.map((f) => ({ role: guessRole(f), pages: f.pages.map((p) => ` ${plain(p.text).replace(/[^\p{L}\p{M}\p{N}+#]+/gu, ' ').split(' ').map(fold).join(' ')} `) }))
   const raw = ideas.map((idea) => {
     const names = [idea.name, ...idea.also].map((n) => ` ${keyOf(n).replace(/-/g, ' ')} `).filter((n) => n.trim().length > 1)
     const on = (pages: string[]) => pages.filter((p) => names.some((n) => p.includes(n))).length

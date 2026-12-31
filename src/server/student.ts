@@ -52,7 +52,7 @@ export function stateOf(attempts: readonly Attempt[], now: string): IdeaState {
     // Help, half answers and admitted guesses do not count for or against.
     if (a.result === 'partly' || !alone(a) || a.confidence === 1) continue
     unaided++
-    if (!streak.some((s) => s.question === a.question)) streak.push(a)
+    if (!streak.some((s) => s.question === a.question && s.lesson === a.lesson)) streak.push(a)
     else if (at - lastDay < LATER_DAY) continue
     if (at - lastDay >= LATER_DAY) {
       days++

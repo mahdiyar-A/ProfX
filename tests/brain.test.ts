@@ -49,6 +49,15 @@ describe('new requests', () => {
     const had = [tried('ip', 'right'), tried('ip', 'right')]
     expect(decide(ask({ focus: ip, ideas: [ip], attempts: had })).kind).toBe('hard_check')
   })
+  it('asks before answering what may be homework, and never says "it is not graded" when it is', () => {
+    expect(decide(ask({ topic: 'x', graded: 'unknown', noticed: ['just_answer'] })).kind).toBe('ask_one_question')
+    expect(decide(ask({ topic: 'x', graded: 'yes', intent: 'answer', noticed: ['just_answer'] })).how).not.toContain('not graded')
+  })
+  it('does what was asked, whatever else was noticed', () => {
+    for (const intent of ['notes', 'map', 'quiz'] as const) expect(decide(ask({ intent, topic: 'x', noticed: ['says_ok', 'dont_know'] })).kind).toBe(intent)
+    expect(decide(ask({ graded: 'yes', intent: 'assignment', noticed: ['check_my_work'], topic: 'x' })).kind).toBe('ask_diagnostic')
+  })
+  it('ignores a deadline that has passed', () => expect(decide(ask({ topic: 'x', deadline: ago(3) })).how).not.toContain('Time is short'))
   it('uses words only for someone who cannot see', () => {
     const move = decide(ask({ focus: idea('f', { kind: 'formula' }), noticed: ['cannot_see'] }))
     expect(move.visuals).toEqual([])
@@ -100,6 +109,7 @@ describe('what counts as knowing', () => {
     expect(at(tried('x', 'right'))).toBe('learning')
     expect(at(tried('x', 'right'), tried('x', 'right'))).toBe('practised')
     expect(at(tried('x', 'right', { guessable: true }), tried('x', 'right', { guessable: true }))).toBe('learning')
+    expect(at(tried('x', 'right', { question: 'q1', lesson: 'one' }), tried('x', 'right', { question: 'q1', lesson: 'two' }))).toBe('practised')
     expect(at(tried('x', 'right', { question: 'same' }), tried('x', 'right', { question: 'same' }))).toBe('learning')
   })
   it('never counts help, guesses or half answers', () => {
@@ -173,6 +183,8 @@ describe('simulated students', () => {
     'learns after two tries': (_, __, count) => ({ result: count < 2 ? 'wrong' : 'right' }),
     'certain but wrong at first': (_, __, count) => ({ result: count < 2 ? 'wrong' : 'right', confidence: 3, mistake: 'm' }),
     'slips now and then': (_, turn) => ({ result: turn % 4 === 1 ? 'wrong' : 'right' }),
+    'always half right': () => ({ result: 'partly' }),
+    'only ever guesses': () => ({ result: 'right', confidence: 1 }),
     'never gets anything': () => ({ result: 'wrong' }),
   }
   it.each(Object.entries(students))('%s reaches an end', (_, student) => expect(session(student).done).toBe(true))

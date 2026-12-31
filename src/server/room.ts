@@ -214,10 +214,12 @@ export class Room {
     const wanted = ask.idea ?? ask.topic
     const key = wanted ? keyOf(wanted) : ''
     const focus = key ? ideas.find((i) => i.id === key || [i.name, ...i.also].some((n) => keyOf(n) === key)) : undefined
+    // A topic that is not on the map yet is new, however full the map is.
+    const about = wanted && !focus && keyOf(wanted) !== keyOf(ask.course ?? '') && !files.some((f) => keyOf(f.course) === key || keyOf(f.name.replace(/\.[^.]+$/, '')) === key) ? [] : ideas
     const noticed = [...new Set([...(ask.noticed ?? []), ...((student.profile.access ?? []) as SituationName[])])]
     const move = decide({
       now: this.now(), intent: ask.intent, noticed, graded: ask.graded ?? 'unknown', hasMaterial: !!ask.hasMaterial || files.length > 0,
-      ideas, attempts, recent: student.recent, level: student.profile.level ?? (attempts.length ? 'some' : 'beginner'), justAnswered: !!ask.justAnswered,
+      ideas: about, attempts, recent: student.recent, level: student.profile.level ?? (attempts.length ? 'some' : 'beginner'), justAnswered: !!ask.justAnswered,
       ...(ask.minutes !== undefined && { minutes: ask.minutes }), ...(student.profile.deadline && { deadline: student.profile.deadline }),
       ...(focus && { focus }), ...(ask.topic && { topic: ask.topic }),
     })
@@ -406,7 +408,7 @@ export class Room {
     const hits = covered.filter(Boolean).length
     const result = more.mistake && hits < points.length ? (hits ? 'partly' : 'wrong') : hits === points.length ? 'right' : hits ? 'partly' : 'wrong'
     const text = waiting?.answer ?? more.answer!
-    await this.record({ id: createHash('sha256').update(`${questionId}:${text}`).digest('hex').slice(0, 24), lesson: lessonId, question: questionId, idea: question.idea!, result, hints: waiting?.hints ?? 0, helped: waiting?.helped ?? false, newContext: question.newContext, guessable: false, answer: text.slice(0, 1500), ...(more.mistake && { mistake: more.mistake }), ...(waiting?.confidence && { confidence: waiting.confidence }) })
+    await this.record({ id: createHash('sha256').update(`${lessonId}:${questionId}:${text}`).digest('hex').slice(0, 24), lesson: lessonId, question: questionId, idea: question.idea!, result, hints: waiting?.hints ?? 0, helped: waiting?.helped ?? false, newContext: question.newContext, guessable: false, answer: text.slice(0, 1500), ...(more.mistake && { mistake: more.mistake }), ...(waiting?.confidence && { confidence: waiting.confidence }) })
     if (waiting) await this.change<SavedLesson>('lesson', lessonId, (l) => ({ ...l, waiting: l.waiting.filter((w) => w.question !== questionId) }))
     return { result, missing: points.filter((_, i) => !covered[i]), ...(await this.after(question.idea!, lesson.course)) }
   }
