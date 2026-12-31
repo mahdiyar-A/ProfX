@@ -26,8 +26,8 @@ describe('reading a sitting', () => {
     expect(readSitting(retries, at(5), 'a').signs.help_every_time).toBeUndefined()
   })
   it('sees up and down, but not someone who is getting there', () => {
-    expect(readSitting(run(8, (i) => tried(i, 'a', i % 2 ? 'right' : 'wrong')), at(9), 'a').signs.up_and_down).toBeTruthy()
-    expect(readSitting(run(8, (i) => tried(i, 'a', i > 3 ? 'right' : 'wrong')), at(9), 'a').signs.up_and_down).toBeUndefined()
+    expect(readSitting(run(12, (i) => tried(i, 'a', i % 2 ? 'right' : 'wrong')), at(13), 'a').signs.up_and_down).toBeTruthy()
+    expect(readSitting(run(12, (i) => tried(i, 'a', i > 3 ? 'right' : 'wrong')), at(13), 'a').signs.up_and_down).toBeUndefined()
   })
   it('sees fading over several ideas, never from the clock alone or from one hard idea', () => {
     const good = (count: number) => run(count, (i) => tried(i * 3, `i${i % 3}`, 'right'))
@@ -77,7 +77,8 @@ describe('made-up students who used to get lost', () => {
     const kinds: string[] = []
     for (let i = 0; i < 16; i++) { await s.answer(lesson, i, i % 2 === 1); kinds.push((await s.next('teach', { lesson })).kind) }
     expect(kinds).toContain('another_way')
-    expect(kinds).toContain('park_it')
+    // Never put aside right after a good answer.
+    expect(kinds.indexOf('park_it') % 2).toBe(0)
   })
   it('"I don\'t know" again and again, only said in the chat', async () => {
     const s = await person()
@@ -130,6 +131,8 @@ describe('made-up students who used to get lost', () => {
     const lesson = await s.open(check('Base'))
     await s.answer(lesson, 0, true)
     expect(await s.next('teach', { lesson })).toMatchObject({ rule: 'basic holds', idea: 'top' })
+    // Asking again before the first answer on it changes nothing.
+    expect(await s.next('teach', { lesson })).toMatchObject({ idea: 'top' })
   })
   it('looks back at a basic that is due before building on it', async () => {
     const s = await person()
@@ -157,6 +160,24 @@ describe('made-up students who used to get lost', () => {
     s.wait(25)
     await s.answer(lesson, 1, true, { hints: 1 })
     expect((await s.next('teach', { lesson })).rule).toBe('time is up')
+  })
+  it('gives what was asked for, however fast, tired or late they are', async () => {
+    const s = await person()
+    const lesson = await s.open(check('Base', 4))
+    for (let i = 0; i < 3; i++) await s.answer(lesson, i, false, { seconds: 1 })
+    expect((await s.next('cheatsheet', { noticed: ['tired'] })).kind).toBe('cheat_sheet')
+    await s.next('teach', { minutes: 5, topic: 'Other' })
+    s.wait(10)
+    for (const [intent, kind] of [['notes', 'notes'], ['quiz', 'quiz'], ['exam', 'exam']] as const) expect((await s.next(intent)).kind).toBe(kind)
+  })
+  it('slows down a racer who had a lucky guess before', async () => {
+    const s = await person()
+    const lesson = await s.open(check('Base', 4))
+    const r = await s.room()
+    await r.answer(lesson, { attempt: 'attempt-guess', question: (await r.lesson(lesson)).lesson.steps[0]!.question!.id!, response: 0, hints: 0, helped: false, confidence: 1 })
+    expect((await s.next('teach', { lesson })).kind).toBe('ask_why')
+    for (let i = 1; i < 4; i++) await s.answer(lesson, i, false, { seconds: 1 })
+    expect((await s.next('teach', { lesson })).rule).toBe('racing')
   })
   it('never comments on the sitting while the screen only looks', async () => {
     const s = await person()

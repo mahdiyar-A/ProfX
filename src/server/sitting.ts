@@ -56,9 +56,10 @@ export function readSitting(attempts: readonly Attempt[], now: string, focus?: s
   const signs: Sitting['signs'] = {}
   const four = mine.slice(-4)
   if (four.length === 4 && four.every((a) => a.result === 'right' && !alone(a))) signs.help_every_time = 'the last 4 on this idea were right, each with help'
-  const eight = mine.slice(-8)
-  const good = eight.filter(solo).length
-  if (eight.length === 8 && good >= 3 && good <= 5 && !eight.some((a, i) => i > 0 && solo(a) && solo(eight[i - 1]!))) signs.up_and_down = `${good} of the last 8 on this idea were right alone, never two in a row`
+  // With fewer answers than this, plain chance looks the same.
+  const twelve = mine.slice(-12)
+  const good = twelve.filter(solo).length
+  if (twelve.length === 12 && good >= 4 && !twelve.some((a, i) => i > 0 && solo(a) && solo(twelve[i - 1]!))) signs.up_and_down = `${good} of the last 12 on this idea were right alone, never two in a row`
   if ((minutes >= 40 || list.length >= 25) && faded(list) && faded(list.slice(0, -3))) signs.fading = `${list.length} questions in about ${Math.round(minutes)} minutes, and the last 8 went clearly worse than before, on more than one idea`
   const three = list.slice(-3)
   if (three.length === 3 && three.every((a) => a.result === 'wrong' && a.seconds !== undefined && a.seconds < TOO_FAST)) signs.racing = `the last 3 were wrong, each answered in under ${TOO_FAST} seconds`

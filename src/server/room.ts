@@ -429,7 +429,7 @@ export class Room {
     const before = recent.at(-1)
     // Saying "I don't know" again is news, although no answer was saved.
     if (!ask.peek && !(attempts.length && !lost && before?.kind === move.kind && before.idea === move.idea && before.after === after)) await this.change<Student>('student', this.owner, (s) => {
-      const moves = [...s.recent, { at: this.now(), after, kind: move.kind as MoveKind, ...(move.idea && { idea: move.idea }), ...(move.then && { then: move.then }), ...(ask.kind && { said: ask.kind }) }]
+      const moves = [...s.recent, { at: this.now(), after, kind: move.kind as MoveKind, rule: move.rule, ...(move.idea && { idea: move.idea }), ...(move.then && { then: move.then }), ...(ask.kind && { said: ask.kind }) }]
       return { ...s, recent: moves.filter((m, i) => i >= moves.length - 12 || (ONCE.includes(m.kind) && Date.parse(m.at) > Date.parse(this.now()) - SITTING)) }
     })
     if (move.kind === 'debrief' && said && !quizzed?.waiting) await this.change<SavedLesson>('lesson', said.id, (l) => ({ ...l, debriefed: true }))
