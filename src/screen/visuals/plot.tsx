@@ -3,8 +3,9 @@ import type { VisualOf } from '../../shared/lesson.ts'
 import { formula } from '../../shared/math.ts'
 import { tell } from '../host.ts'
 import { Goal, niceStep, Slider, useGoal, useWidth, type VisualProps } from '../parts.tsx'
-import { Formula, number, rich, Text } from '../text.tsx'
+import { Formula, number, place, rich, Text } from '../text.tsx'
 import { Hand, useHand } from './hand.tsx'
+import { freeSpot, type Rect } from './labels.ts'
 
 type Values = Record<string, number>
 const SAMPLES = 160
@@ -47,16 +48,14 @@ export function Plot({ v, cue, onDone }: VisualProps<VisualOf<'plot'>>) {
   }
   const at = (e: string) => formula(e).at(now)
   const real = (x: number) => curves[0]!.f.at({ ...start, [v.x.name]: x })
-  /** Its name stands a third of the way along, on the side away from the student's line. */
-  const third = v.x.min + (v.x.max - v.x.min) / 3
   /** Where the hand-drawn curve is furthest from the real one. */
   const furthest = () => hand.drawn.map((y, i) => { const x = v.x.min + ((v.x.max - v.x.min) * i) / (hand.drawn.length - 1); return { x, y, is: real(x), off: Math.abs(y - real(x)) / (high - low) } }).filter((p) => Number.isFinite(p.off)).reduce((a, b) => (b.off > a.off ? b : a))
-  const verdict = () => { const f = furthest(); return f.off < 0.08 ? <b>Very close.</b> : <>{v.x.label} {number(f.x)}: <span className="mine">you drew {number(f.y)}</span>. It is <b className="truth">{number(f.is)}</b>.</> }
+  const verdict = () => { const f = furthest(); return f.off < 0.08 ? <b>Very close.</b> : <>{place(v.x.label, f.x)} <span className="mine">you drew {number(f.y)}</span>. It is <b className="truth">{number(f.is)}</b>.</> }
   const reveal = () => {
     const f = furthest()
     hand.show()
     if (!v.goal) onDone()
-    tell(`On the ProfX screen the student drew the curve they expected for "${v.draw!.ask}": from ${number(hand.drawn[0]!)} through ${number(hand.drawn[Math.floor(hand.drawn.length / 2)]!)} to ${number(hand.drawn.at(-1)!)}. The real one goes from ${number(real(v.x.min))} through ${number(real((v.x.min + v.x.max) / 2))} to ${number(real(v.x.max))}. ${f.off < 0.08 ? 'Very close.' : `Furthest apart at ${number(f.x)}: they drew ${number(f.y)}, it is ${number(f.is)}.`}`)
+    tell(`On the ProfX screen the student drew the curve they expected for "${v.draw!.ask}": from ${number(hand.drawn[0]!)} through ${number(hand.drawn[Math.floor(hand.drawn.length / 2)]!)} to ${number(hand.drawn.at(-1)!)}. The real one goes from ${number(real(v.x.min))} through ${number(real((v.x.min + v.x.max) / 2))} to ${number(real(v.x.max))}. ${f.off < 0.08 ? 'Very close.' : `Furthest apart: ${place(v.x.label, f.x)} they drew ${number(f.y)}, it is ${number(f.is)}.`}`)
   }
   const moves = (names: string[]) => names.some((n) => n !== v.x.name)
   const shade = v.shade && (() => {
@@ -67,6 +66,14 @@ export function Plot({ v, cue, onDone }: VisualProps<VisualOf<'plot'>>) {
   // Each label sits where its curve is high enough to leave room, and labels never share a line.
   const labels = curves.map((c) => ({ c, y: py(clamp(c.f.at({ ...now, [v.x.name]: v.x.max }), low, high)) })).sort((a, b) => a.y - b.y)
   labels.forEach((l, i) => { l.y = Math.max(l.y - 8, i ? labels[i - 1]!.y + 17 : 13) })
+  // Over a hand-drawn curve every name looks for a free place, since that curve can run anywhere.
+  const names: { name: string; kind: string; spot: Rect }[] = []
+  if (v.draw && !hidden) {
+    const value = (x: number) => v.x.min + ((x - box.l) / (box.r - box.l)) * (v.x.max - v.x.min)
+    const mine = (x: number) => { const at = clamp(((x - box.l) / (box.r - box.l)) * (hand.drawn.length - 1), 0, hand.drawn.length - 1); const i = Math.min(Math.floor(at), hand.drawn.length - 2); return py(hand.drawn[i]! + (hand.drawn[i + 1]! - hand.drawn[i]!) * (at - i)) }
+    const all = [...curves.map((c, i) => ({ name: c.label, kind: i ? '' : 'real', y: (x: number) => py(c.f.at({ ...now, [v.x.name]: value(x) })) })), { name: 'You', kind: 'mine', y: mine }]
+    for (const l of all) names.push({ name: l.name, kind: l.kind, spot: freeSpot(l.name.length * 7.5 + 6, l.y, all.map((o) => o.y), box, names.map((n) => n.spot)) })
+  }
   const spill = Math.max(0, (labels.at(-1)?.y ?? 0) - (box.b - 4))
   const summary = `${v.y.label} against ${v.x.label}. ${curves.map((c) => `${c.label}: from ${number(c.f.at({ ...now, [v.x.name]: v.x.min }))} to ${number(c.f.at({ ...now, [v.x.name]: v.x.max }))}`).join('. ')}.`
 
@@ -87,7 +94,8 @@ export function Plot({ v, cue, onDone }: VisualProps<VisualOf<'plot'>>) {
           {!hidden && curves.map((c, i) => <path key={i} className={v.draw ? (i ? 'curve' : 'curve real') : moves(c.f.names) ? 'curve mine' : 'curve'} {...(v.draw && !i && { pathLength: 1 })} strokeDasharray={DASHES[i]} d={line(c.f, now)} />)}
         </g>
         {v.draw && <Hand hand={hand} box={box} low={low} high={high} x={v.x} yLabel={v.y.label} ask={v.draw.ask} start={curves[0]!.f.at({ ...start, [v.x.name]: v.x.min })} />}
-        {!hidden && labels.map((l, i) => <text key={i} className={v.draw && l.c === curves[0] ? 'curve-name real' : !v.draw && moves(l.c.f.names) ? 'curve-name mine' : 'curve-name'} {...(v.draw && l.c === curves[0] ? { x: px(third), y: clamp(py(real(third)) + (hand.drawn[8]! > real(third) ? 22 : -12), box.t + 13, box.b - 4), textAnchor: 'middle' } : { x: box.r, y: l.y - spill, textAnchor: 'end' })}>{l.c.label}</text>)}
+        {!v.draw && labels.map((l, i) => <text key={i} className={moves(l.c.f.names) ? 'curve-name mine' : 'curve-name'} x={box.r} y={l.y - spill} textAnchor="end">{l.c.label}</text>)}
+        {names.map((n, i) => <text key={i} className={`curve-name ${n.kind}`} x={(n.spot.l + n.spot.r) / 2} y={n.spot.b - 4} textAnchor="middle">{n.name}</text>)}
         {!hidden && v.points.map((p, i) => {
           const [x, y] = [px(at(p.x)), py(at(p.y))]
           if (!(x >= box.l - 1 && x <= box.r + 1 && y >= box.t - 6 && y <= box.b + 1)) return null

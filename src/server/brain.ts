@@ -143,8 +143,8 @@ const RULES: Rule[] = [
   // Once. After that it only sets the tone, or every step would be the easiest one.
   ['upset', (s) => noticed(s, 'upset') && !made(s, 'easy_win'), (s) => ({ kind: 'easy_win', why: 'One small piece first.', how: `${SITUATIONS.upset.do} Pick the easiest useful part of ${s.focus?.name ?? nextIdea(s)?.name ?? 'what they are working on'}.`, steps: ['explain', 'try'], visuals: visualsFor(s).slice(0, 1) })],
   ['says tired', (s) => noticed(s, 'tired') && !wantsThis(s) && !made(s, 'take_a_break'), (s) => takeBreak(s)],
-  ['maybe graded', (s) => s.graded === 'unknown' && ((s.intent === 'assignment' && untouched(s)) || noticed(s, 'write_it_for_me', 'just_answer')), () => ({ kind: 'ask_one_question', why: 'So I help in the right way.', how: 'Ask once, without accusing: "Is this something you hand in for marks?" If they do not answer, treat it as graded.' })],
-  ['quick answer', (s) => s.intent === 'answer' || (noticed(s, 'just_answer') && s.graded === 'no'), () => ({ kind: 'answer', why: '', how: 'Answer in the chat, correct and short, under 120 words. No lesson and no quiz. At most one line offering to go deeper.' })],
+  ['maybe graded', (s) => s.graded === 'unknown' && s.intent !== 'notes' && ((s.intent === 'assignment' && untouched(s)) || noticed(s, 'write_it_for_me', 'just_answer')), () => ({ kind: 'ask_one_question', why: 'So I help in the right way.', how: 'Ask once, without accusing: "Is this something you hand in for marks?" If they do not answer, treat it as graded.' })],
+  ['quick answer', (s) => s.intent === 'answer' || (noticed(s, 'just_answer') && (s.graded === 'no' || (s.intent === 'notes' && s.graded === 'unknown'))), () => ({ kind: 'answer', why: '', how: 'Answer in the chat, correct and short, under 120 words. No lesson and no quiz. At most one line offering to go deeper.' })],
   ['lost their place', (s) => s.intent === 'resume' && !s.attempts.length && !s.ideas.length && !made(s, 'ask_one_question'), () => ({ kind: 'ask_one_question', why: '', how: 'Nothing is saved here. Ask if they kept the code from last time (it starts with profx-). If not, ask what they were working on, then start with two quick questions to see what stayed.' })],
   ['nothing to go on', (s) => (s.intent === 'unclear' || (!s.focus && !s.topic && !s.ideas.length)) && !s.hasMaterial && s.intent !== 'resume' && !s.attempts.length, () => ({ kind: 'ask_one_question', why: '', how: 'Ask "What is in front of you right now?" and offer three easy answers: a file, a topic, or a question they are stuck on.' })],
 
@@ -294,7 +294,7 @@ function open(s: Situation): Draft {
   const short = minutesLeft(s) < 90
   const how = `${w?.how ?? 'Start from what it is for, show it, then have them use it.'}${w ? ` Avoid: ${w.trap}` : ''}${short ? ' Time is short: essentials only, then one check.' : ''}`
   return s.level === 'beginner' && !['fact', 'reading', 'language'].includes(s.focus?.kind ?? s.kind ?? '')
-    ? { kind: 'teach', why: `We start with ${name(s)}.`, how, steps: short ? ['explain', 'example', 'check'] : ['explain', 'predict', 'example', 'try', 'check'], visuals: visualsFor(s) }
+    ? { kind: 'teach', why: `We start with ${name(s).replace(/[\s.?!]+$/, '')}.`, how, steps: short ? ['explain', 'example', 'check'] : ['explain', 'predict', 'example', 'try', 'check'], visuals: visualsFor(s) }
     : { kind: 'predict_first', why: `First your guess about ${name(s)}, then the reason.`, how: `${how} If they asked why or already said what they think, that was their guess: give the reason now, and let them predict a new case.`, steps: short ? ['predict', 'explain', 'check'] : ['predict', 'explain', 'try', 'check'], visuals: visualsFor(s) }
 }
 
