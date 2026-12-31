@@ -141,7 +141,7 @@ const RULES: Rule[] = [
     how: `${situationHow(s, 'professor_says', 'corrects_you_right', 'corrects_you_wrong')} Work it out again from the start before you answer. If the answer key on the board was wrong, say so, and call change_lesson with \`void\` for that step and a corrected one in \`replace\`: their mark is then removed.` })],
 
   // Before the last answer: with hours left, the next question is not what they asked for.
-  ['plan the time', (s) => s.intent === 'catchup' && s.ideas.length > 0 && minutesLeft(s) < 180 && s.recent.at(-1)?.kind !== 'plan_time', () => ({
+  ['plan the time', (s) => s.intent === 'catchup' && s.ideas.length > 0 && minutesLeft(s) < 180 && !noticed(s, 'wrong_belief') && s.recent.at(-1)?.kind !== 'plan_time', () => ({
     kind: 'plan_time', why: '', how: 'Answer in the chat with the plan first: what to do in which order with minutes for each, what to skip and why, and the last few minutes for recalling it without notes. Next to each part, write the one or two facts it comes down to (what, where, what goes in and out), so they can study from the plan itself and not only read a timetable. Skip small details that the course does not clearly ask for, also when they are on the path. If you do not know what the test covers, ask them for the list in one line. Up to 200 words. No new lesson in this message. Then ask one quick question on the first idea.' })],
 
   // what the last answer showed

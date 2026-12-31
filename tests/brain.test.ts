@@ -49,6 +49,7 @@ describe('new requests', () => {
     ['exam', { intent: 'exam', hasMaterial: true, ideas: [ip] }, 'exam'],
     ['40 minutes left and what to skip', { intent: 'catchup', deadline: ago(-0.03), ideas: [tcp, ip] }, 'plan_time'],
     ['the same, once the plan is given', { intent: 'catchup', deadline: ago(-0.03), ideas: [tcp, ip], recent: [{ kind: 'plan_time' }] }, 'predict_first'],
+    ['a wrong belief comes before the plan', { intent: 'catchup', deadline: ago(-0.03), ideas: [tcp, ip], noticed: ['wrong_belief'] }, 'correct_belief'],
     ['three days left is not a sprint', { intent: 'catchup', deadline: ago(-3), ideas: [tcp, ip] }, 'predict_first'],
   ]
   it.each(cases)('%s', (_, situation, kind) => expect(decide(ask(situation)).kind).toBe(kind))

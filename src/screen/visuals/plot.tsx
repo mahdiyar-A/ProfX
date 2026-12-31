@@ -87,7 +87,7 @@ export function Plot({ v, cue, onDone }: VisualProps<VisualOf<'plot'>>) {
           {!hidden && curves.map((c, i) => <path key={i} className={v.draw ? (i ? 'curve' : 'curve real') : moves(c.f.names) ? 'curve mine' : 'curve'} {...(v.draw && !i && { pathLength: 1 })} strokeDasharray={DASHES[i]} d={line(c.f, now)} />)}
         </g>
         {v.draw && <Hand hand={hand} box={box} low={low} high={high} x={v.x} yLabel={v.y.label} ask={v.draw.ask} start={curves[0]!.f.at({ ...start, [v.x.name]: v.x.min })} />}
-        {!hidden && labels.map((l, i) => <text key={i} className={v.draw && l.c === curves[0] ? 'curve-name real' : moves(l.c.f.names) ? 'curve-name mine' : 'curve-name'} {...(v.draw && l.c === curves[0] ? { x: px(third), y: clamp(py(real(third)) + (hand.drawn[8]! > real(third) ? 22 : -12), box.t + 13, box.b - 4), textAnchor: 'middle' } : { x: box.r, y: l.y - spill, textAnchor: 'end' })}>{l.c.label}</text>)}
+        {!hidden && labels.map((l, i) => <text key={i} className={v.draw && l.c === curves[0] ? 'curve-name real' : !v.draw && moves(l.c.f.names) ? 'curve-name mine' : 'curve-name'} {...(v.draw && l.c === curves[0] ? { x: px(third), y: clamp(py(real(third)) + (hand.drawn[8]! > real(third) ? 22 : -12), box.t + 13, box.b - 4), textAnchor: 'middle' } : { x: box.r, y: l.y - spill, textAnchor: 'end' })}>{l.c.label}</text>)}
         {!hidden && v.points.map((p, i) => {
           const [x, y] = [px(at(p.x)), py(at(p.y))]
           if (!(x >= box.l - 1 && x <= box.r + 1 && y >= box.t - 6 && y <= box.b + 1)) return null

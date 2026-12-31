@@ -29,6 +29,8 @@ export function Hand({ hand, box, low, high, x, yLabel, ask, start }: { hand: Re
     const step = i > a ? 1 : -1
     for (let c = a; c !== i; c += step) out[c + step] = ya + ((y - ya) * (c + step - a)) / (i - a)
     out[i] = y
+    // The dot is given, so every curve starts there.
+    out[0] = first
     return out
   })
   const point = (e: React.PointerEvent<SVGRectElement>) => {
