@@ -19,6 +19,6 @@ it('explains problems by place and keeps the good steps', () => {
     { kind: 'dance', say: 'x' },
   ])
   expect(steps).toHaveLength(1)
-  expect(problems.map((p) => p.at)).toEqual(['steps.1.visual.curves.0.expr', 'steps.2', 'steps.3.kind'])
+  expect(problems.map((p) => p.at)).toEqual(['step 2 (explain).visual.curves.0.expr', 'step 3 (try)', 'step 4 (dance).kind'])
   expect(problems[0]!.problem).toContain('Use only: t, r')
 })

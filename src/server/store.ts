@@ -9,6 +9,7 @@ export interface Store {
   list<T>(student: string, kind: Kind): Promise<Doc<T>[]>
   /** `expect` is the revision that was read, 'new' for a record that must not exist yet, or 'any'. Throws Conflict. */
   put(student: string, kind: Kind, id: string, value: unknown, expect: number | 'new' | 'any'): Promise<number>
+  remove(student: string, kind: Kind, id: string): Promise<void>
   forget(student: string): Promise<void>
   /** Bytes kept for one student. */
   size(student: string): Promise<number>
@@ -60,6 +61,9 @@ class SqlStore implements Store {
     if (!rows[0]) throw new Conflict(kind, id)
     return Number(rows[0].rev)
   }
+  async remove(student: string, kind: Kind, id: string) {
+    await this.#run('delete from records where student = $1 and kind = $2 and id = $3', [student, kind, id])
+  }
   async forget(student: string) {
     // Links point from a lesson to its student and are stored under a shared owner.
     await this.#run("delete from records where student = '*' and kind = 'link' and value = $1", [JSON.stringify(student)])
@@ -70,6 +74,8 @@ class SqlStore implements Store {
     return Number(row?.bytes ?? 0)
   }
   async expire(before: string) {
+    // Upload links open more than a lesson link does, so they only live for a day or two.
+    await this.#run("delete from records where student = '*' and kind = 'link' and id like 'u-%' and at < $1", [new Date(Date.now() - 86_400_000).toISOString()])
     const old = await this.#run("select id, value from records where student <> '*' and kind = 'student'", [])
     const gone = old.filter((r) => String((JSON.parse(String(r.value)) as { seen?: string }).seen ?? '') < before)
     for (const r of gone) await this.forget(String(r.id))

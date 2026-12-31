@@ -93,6 +93,15 @@ test('there is always a way forward, also after giving up', async ({ page }) => 
   await expect(app.getByText('On your own.')).toBeVisible()
 })
 
+test('an answer that is not sent yet survives a look at another step', async ({ page }) => {
+  const app = await open(page, 'full')
+  await button(app, 'Step 5, not done').click()
+  await app.getByRole('textbox').fill('12')
+  await button(app, /^Step 1/).click()
+  await button(app, 'Step 5, not done').click()
+  await expect(app.getByRole('textbox')).toHaveValue('12')
+})
+
 test('leaving and coming back does not turn a second try into a first one', async ({ page }) => {
   const app = await open(page, 'full')
   await button(app, 'Step 4, not done').click()

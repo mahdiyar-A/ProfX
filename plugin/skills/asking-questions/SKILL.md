@@ -1,5 +1,6 @@
 ---
 name: asking-questions
+user-invocable: false
 description: "Write and mark good practice questions on the ProfX board: multiple choice, several answers, numbers, fill in the blank, put in order, sort, find the mistake, or explain in your own words. Use when a student says \"quiz me\", \"test me\", \"give me practice\", \"check if I understood\", or when a lesson needs a check. Not for writing a teacher's official exam or a survey."
 ---
 

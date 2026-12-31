@@ -31,6 +31,8 @@ export function solve(parts: System['parts'], set: Values): { values: Values; de
 const NODE = { w: 152, h: 62 }
 const EFFECT = { raises: 'raises', lowers: 'lowers', changes: 'changes' }
 
+const isOn = (p: { min: number; max: number }, value: number) => value >= (p.min + p.max) / 2
+
 export function SystemView({ v, cue, onDone }: VisualProps<System>) {
   const [ref, width] = useWidth<HTMLDivElement>()
   const start = useMemo(() => Object.fromEntries(v.parts.filter((p) => p.start !== undefined).map((p) => [p.id, p.start!])), [v])
@@ -62,7 +64,7 @@ export function SystemView({ v, cue, onDone }: VisualProps<System>) {
             <g key={p.id} transform={`translate(${n.x - NODE.w / 2} ${n.y - NODE.h / 2})`} className={mine ? 'part mine' : 'part'}>
               <rect className="part-box" width={NODE.w} height={NODE.h} rx={8} />
               <text className="part-name" x={10} y={19}>{fit(p.label, 21)}<title>{p.label}</title></text>
-              <text className="part-value" x={10} y={39}>{p.switch ? (values[p.id]! >= 0.5 ? 'On' : 'Off') : number(values[p.id]!, p.unit)}</text>
+              <text className="part-value" x={10} y={39}>{p.switch ? (isOn(p, values[p.id]!) ? 'On' : 'Off') : number(values[p.id]!, p.unit)}</text>
               <rect className="level-back" x={10} y={48} width={NODE.w - 20} height={5} rx={2.5} />
               {/* The delay lets the eye follow the cause from part to part. */}
               <rect className="level" x={10} y={48} height={5} rx={2.5} width={at(values[p.id]!)} style={{ transitionDelay: `${(depth[p.id] ?? 0) * 140}ms` }} />
@@ -74,7 +76,7 @@ export function SystemView({ v, cue, onDone }: VisualProps<System>) {
       {v.links.some((l) => l.effect !== 'changes') && <p className="key">+ raises, − lowers</p>}
       <p className="says" aria-live="polite">{says}</p>
       {v.parts.filter((p) => p.start !== undefined).map((p) => p.switch
-        ? <label key={p.id} className="switch"><input type="checkbox" role="switch" checked={values[p.id]! >= 0.5} onChange={(e) => { setBefore(values); setSet((s) => ({ ...s, [p.id]: e.target.checked ? p.max : p.min })) }} /><span>{p.label}</span></label>
+        ? <label key={p.id} className="switch"><input type="checkbox" role="switch" checked={isOn(p, values[p.id]!)} onChange={(e) => { setBefore(values); setSet((s) => ({ ...s, [p.id]: e.target.checked ? p.max : p.min })) }} /><span>{p.label}</span></label>
         : <Slider key={p.id} label={p.label} unit={p.unit} min={p.min} max={p.max} value={set[p.id]!} onStart={() => setBefore(values)} onChange={(n) => setSet((s) => ({ ...s, [p.id]: n }))} />)}
       {v.goal && <Goal say={v.goal.say} reached={reached} />}
     </div>

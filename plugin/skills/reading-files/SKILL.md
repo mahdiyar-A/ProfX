@@ -1,5 +1,6 @@
 ---
 name: reading-files
+user-invocable: false
 description: "Turn a student's own material into something that can be taught: read a page, a photo, a PDF, slides, or a folder of many files, join the same idea across them, find what matters, what is missing and where files disagree. Use when they attach or point to course files, notes, slides, a textbook chapter or a syllabus and want to learn from them, or ask \"what matters in these files?\". Not for editing, converting or summarising a document for other purposes."
 ---
 
@@ -24,7 +25,7 @@ For a large folder, work in rounds: read a few files, `save_ideas`, then go on. 
 Send 5 to 15 at a time with `save_ideas`.
 - An idea is something a student can do or explain, small enough for one lesson. "TCP congestion control" is an idea. "Chapter 3" is not.
 - `needs`: only what they truly cannot do without. Ask: "if they lacked this, would the lesson fail?"
-- Use one name for the same idea across files, and list the other names as aliases.
+- Use one name for the same idea across files, and list the other names in `also`.
 - Quotes are exact words with the right page. ProfX checks each one and tells you which are wrong. Fix those. Never make one up.
 - Add the mistakes students usually make. They become the questions.
 

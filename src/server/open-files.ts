@@ -1,25 +1,29 @@
 /** Opens files and folders the student named on their own computer. Never used by the hosted server. */
 import { readdir, readFile as readBytes, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, extname, join, relative, resolve, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import './pdf-shapes.ts'
 import * as pdf from 'pdfjs-dist/legacy/build/pdf.mjs'
 import * as pdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs'
 import type { ReadFile } from '../shared/material.ts'
-import { LIMITS, readFile, type PdfLib } from '../shared/read-file.ts'
+import { readFile, type PdfLib } from '../shared/read-file.ts'
 
 // The packaged server is one file, so pdf.js cannot look for its worker next to it.
 ;(globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = pdfWorker
 
 const COURSE_FILES = new Set(['.pdf', '.pptx', '.docx', '.md', '.markdown', '.txt', '.csv', '.ipynb', '.html', '.py', '.java', '.c', '.h', '.cpp', '.js', '.ts', '.sql', '.r', '.hs', '.s', '.asm', '.tex'])
 const MAX_FILES = 60
+/** Slide decks full of video are huge, but only their words are opened. */
+const MOST_BYTES = 1_000_000_000
 
 /** Documents only, inside the home folder, nothing hidden. A chat model asks for these paths, so they are not trusted. */
 async function allowed(path: string): Promise<string | undefined> {
+  // A network path would send this computer's sign-in to whoever owns the address, so it is refused before it is touched.
+  if (/^[\\/]{2}/.test(path.trim())) return undefined
   const real = await realpath(resolve(path)).catch(() => undefined)
   if (!real) return undefined
   const inside = relative(await realpath(homedir()), real)
-  return inside && !inside.startsWith('..') && !/^[a-z]:/i.test(inside) && !inside.split(sep).some((p) => p.startsWith('.') || p === 'AppData' || p === 'node_modules') ? real : undefined
+  return inside && !inside.startsWith('..') && !isAbsolute(inside) && !inside.split(sep).some((p) => p.startsWith('.') || p === 'AppData' || p === 'node_modules') ? real : undefined
 }
 
 async function collect(path: string, found: string[], depth = 0): Promise<void> {
@@ -50,7 +54,7 @@ export async function openPaths(paths: string[]): Promise<{ files: ReadFile[]; n
   const files: ReadFile[] = []
   for (const path of list.slice(0, MAX_FILES)) {
     const { size } = await stat(path)
-    files.push(size > LIMITS.bytes ? { name: basename(path), kind: 'other', pages: [], warnings: ['too_large'] } : await readFile(basename(path), new Uint8Array(await readBytes(path)), pdf as unknown as PdfLib))
+    files.push(size > MOST_BYTES ? { name: basename(path), kind: 'other', pages: [], warnings: ['too_large'] } : await readFile(basename(path), new Uint8Array(await readBytes(path)), pdf as unknown as PdfLib, MOST_BYTES))
   }
   return { files, notes }
 }

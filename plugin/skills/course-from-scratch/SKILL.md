@@ -1,5 +1,6 @@
 ---
 name: course-from-scratch
+user-invocable: false
 description: "Build a small course on a subject when the student has no files: research it from good sources, split it into ideas in a sensible order, and start teaching. Use for \"teach me about X\", \"I want to learn X from zero\", \"what do I need to know about X\" when nothing is attached and X is bigger than one idea. Not for a single question or one formula."
 ---
 

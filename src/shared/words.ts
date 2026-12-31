@@ -14,6 +14,12 @@ export function plain(s: string): string {
     .toLowerCase()
 }
 
+const RAISED = '\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079\u207b'
+/** 10\u00b2 is 10^2, not 102. */
+export function powers(s: string): string {
+  return s.replace(/[\u2070\u00b9\u00b2\u00b3\u2074-\u2079\u207b]+/g, (run) => `^${[...run].map((c) => '0123456789-'[RAISED.indexOf(c)]).join('')}`)
+}
+
 /** Persian, Arabic and other digits as 0 to 9. Each script has its ten digits in a row. */
 function digit(d: string): string {
   const at = d.codePointAt(0)!

@@ -1,7 +1,7 @@
 /** Marks an answer. Runs in the screen for an instant reply and again on the server, which keeps the record. */
 import { near, type Answer, type Question } from './lesson.ts'
 import { formula } from './math.ts'
-import { plain } from './words.ts'
+import { plain, powers } from './words.ts'
 
 export type Result = 'right' | 'partly' | 'wrong' | 'ungraded'
 export type Mark = { result: Result; mistake?: string; say?: string }
@@ -10,8 +10,10 @@ const LETTER = /\p{L}/u
 
 /** Forgives case, accents, spacing, articles and end punctuation, but nothing that changes meaning. */
 export function tidy(s: string): string {
-  return plain(s)
-    .replace(/["'’`.,;:!?]+(?=\s|$)|^["'’`]+/g, '')
+  return plain(powers(s))
+    .replace(/(?<!["`.,;:?])["`.,;:?]+(?=\s|$)|^["'’`]+/g, '')
+    // After one letter these are maths: f' and n!
+    .replace(/(\p{L}{2}|\p{L}'\p{L})['’!]+(?=\s|$)/gu, '$1')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^(the|an?) (?=\S)/, '')
@@ -33,7 +35,7 @@ function oneSlip(a: string, b: string): boolean {
 
 /** Reads "1,200", "3/4", "2e3", "50%" and "12 ms" the way a person would. */
 export function readNumber(raw: string, unit?: string): number {
-  let s = plain(raw).trim().replace(/^[a-z]\w*\s*=\s*/, '').replace(/^\$\s*/, '')
+  let s = plain(powers(raw)).trim().replace(/^[a-z]\w*\s*=\s*/, '').replace(/^\$\s*/, '')
   if (unit && s.endsWith(plain(unit))) s = s.slice(0, -plain(unit).length).trim()
   const mixed = /^(-?)(\d+) (\d+)\/(\d+)$/.exec(s)
   if (mixed) return Number(`${mixed[1]}1`) * (Number(mixed[2]) + Number(mixed[3]) / Number(mixed[4]))
@@ -58,6 +60,7 @@ const indexes = (r: unknown, limit: number): number[] | null =>
 
 export function score(question: Pick<Question, 'answer'>, response: unknown): Mark {
   const a: Answer = question.answer
+  if (typeof response === 'string' && response.length > 500 && a.type !== 'explain') return { result: 'ungraded', say: 'That is too long for this question.' }
   switch (a.type) {
     case 'choice': {
       const picked = Number.isInteger(response) ? a.options[response as number] : undefined
@@ -79,7 +82,7 @@ export function score(question: Pick<Question, 'answer'>, response: unknown): Ma
       if (!Number.isFinite(given)) return { result: 'ungraded', say: 'Type a number, for example 0.75 or 3/4.' }
       const right = formula(a.value).at({})
       // "25%" is right whether the key was written as 25 or as 0.25.
-      const asPercent = typeof response === 'string' && response.trim().endsWith('%') && near(given * 100, right, a.tolerance)
+      const asPercent = typeof response === 'string' && response.trim().endsWith('%') && Math.abs(right) > 1 && near(given * 100, right, a.tolerance)
       if (near(given, right, a.tolerance) || asPercent) return { result: 'right' }
       const trap = a.traps.find((t) => near(given, formula(t.value).at({}), a.tolerance))
       return trap ? { result: 'wrong', mistake: trap.mistake, say: trap.say } : { result: 'wrong' }

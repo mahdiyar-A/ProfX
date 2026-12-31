@@ -1,5 +1,6 @@
 ---
 name: exam-prep
+user-invocable: false
 description: "Prepare a student for a test: read past papers, see what was asked and how, build a practice exam in that style, plan the days or hours left, go through mistakes, or get through the night before. Use for \"I have an exam\", \"midterm on Friday\", \"practice exam\", \"I'm behind\", \"I have three hours\", \"what should I focus on?\". Not during a live test, and never to predict the real questions."
 ---
 

@@ -263,7 +263,7 @@ function choose(n: number, k: number): number {
   if (!Number.isInteger(n) || !Number.isInteger(k) || n < 0 || k < 0 || k > n) return Number.NaN
   const count = Math.min(k, n - k)
   if (count === 0) return 1
-  if (count > 10_000) return Number.POSITIVE_INFINITY
+  if (count > 500) return Math.exp(logFactorial(n) - logFactorial(k) - logFactorial(n - k))
   let result = 1
   for (let i = 1; i <= count; i += 1) {
     result *= (n - count + i) / i
@@ -291,7 +291,7 @@ function normalCdf(x: number, mean: number, deviation: number): number {
 
 function logFactorial(value: number): number {
   if (value < 2) return 0
-  if (value < 100_000) {
+  if (value < 200) {
     let result = 0
     for (let i = 2; i <= value; i += 1) result += Math.log(i)
     return result

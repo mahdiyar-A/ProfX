@@ -1,5 +1,6 @@
 ---
 name: classmates
+user-invocable: false
 description: "Let the student learn by teaching or debating: they explain to an AI classmate who asks the shy question, holds a common mistake, or challenges them. Use for \"let me teach you\", \"check my explanation\", \"play a confused student\", \"argue with me\", \"oral exam\", \"debate this\". Not for general role play or practising a presentation's delivery."
 ---
 

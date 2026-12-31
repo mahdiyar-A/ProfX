@@ -1,11 +1,16 @@
 ---
 name: finding-the-gap
+user-invocable: false
 description: "Find out why a student is stuck: the missing earlier idea, the wrong belief or the skipped step behind the confusion, then fix only that and return. Use for \"I'm stuck\", \"I'm lost\", \"why is this wrong?\", \"I keep getting this wrong\", \"I don't even know what I don't know\", or a photo of a failed attempt. Not for debugging their software project or fixing a device."
 ---
 
 # Finding the gap
 
 What they are stuck on is rarely what is missing.
+
+**If their words already show the belief** ("log(a+b) = log a + log b"), do not ask what you can see. Call `next_step` with `wrong_belief` noticed, say why in one line, and let the board show it. The same when they ask "why?": the reason comes first, the question after.
+
+Otherwise:
 
 1. **Look at their work first.** If they have an attempt, find the first line that is wrong. Everything after it is noise. If they have none, ask for the last step that made sense.
 2. **Guess two causes.** For example: "does not know log rules" or "thinks log(a+b) splits". Write one short question that gives a different answer for each cause.

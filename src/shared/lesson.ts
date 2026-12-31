@@ -5,10 +5,12 @@
 import { z } from 'zod'
 import { formula } from './math.ts'
 
+/** Text, where a plain number is fine too: writing 4 for "4" is not worth losing a step. */
+const words = (max: number, min = 1) => z.preprocess((v) => (typeof v === 'number' ? String(v) : v), z.string().trim().min(min).max(max))
 const id = z.string().min(1).max(60)
-const short = z.string().trim().min(1).max(160)
+const short = words(160)
 const text = z.string().trim().min(1).max(1500)
-const expr = z.string().trim().min(1).max(500)
+const expr = words(500)
 
 /** A place in the student's own material. The server fills in `match` after looking for the words on that page. */
 export const Source = z.object({
@@ -52,7 +54,7 @@ const Steps = z.object({
   arrows: z.array(z.object({ from: id, to: id, label: z.string().max(40).optional() })).max(20).default([]),
   token: z.string().max(24).optional().describe('The thing that travels, for example "Packet", or "You" to put the student inside'),
   frames: z
-    .array(z.object({ ...frame, at: id.optional().describe('Where the token is'), light: z.array(id).max(10).default([]), carry: z.array(z.string().max(24)).max(6).optional().describe('What the token holds now, outermost first'), values: z.record(z.string(), z.string().max(40)).optional().describe('Text shown inside parts, by part id') }))
+    .array(z.object({ ...frame, at: id.optional().describe('Where the token is'), light: z.array(id).max(10).default([]), carry: z.array(words(24, 0)).max(6).optional().describe('What the token holds now, outermost first'), values: z.record(z.string(), words(40, 0)).optional().describe('Text shown inside parts, by part id') }))
     .min(2)
     .max(16),
 })
@@ -64,7 +66,7 @@ const Cells = z.object({
     .array(
       z.object({
         ...frame,
-        cells: z.array(z.string().max(12)).min(1).max(16),
+        cells: z.array(words(12, 0)).min(1).max(16),
         light: z.array(z.number().int().min(0)).max(16).default([]),
         done: z.array(z.number().int().min(0)).max(16).default([]),
         pointers: z.record(z.string().max(12), z.number().int().min(0)).default({}),
@@ -79,7 +81,7 @@ const Code = z.object({
   language: z.string().max(20).default('text'),
   lines: z.array(z.string().max(120)).min(1).max(40),
   frames: z
-    .array(z.object({ ...frame, line: z.number().int().positive().describe('Line about to run or just run, from 1'), vars: z.record(z.string().max(24), z.string().max(60)).default({}), output: z.string().max(300).optional() }))
+    .array(z.object({ ...frame, line: z.number().int().positive().describe('Line about to run or just run, from 1'), vars: z.record(z.string().max(24), words(60, 0)).default({}), output: words(300, 0).optional() }))
     .min(1)
     .max(40),
 })
@@ -110,14 +112,14 @@ const Compare = z.object({
   type: z.literal('compare'),
   columns: z.array(z.string().trim().min(1).max(40)).min(2).max(4),
   rows: z
-    .array(z.object({ label: z.string().trim().min(1).max(60), cells: z.array(z.string().trim().min(1).max(200)), hide: z.boolean().default(false).describe('The student recalls this row before opening it') }))
+    .array(z.object({ label: z.string().trim().min(1).max(60), cells: z.array(words(200)), hide: z.boolean().default(false).describe('The student recalls this row before opening it') }))
     .min(1)
     .max(8),
 })
 
 const Timeline = z.object({
   type: z.literal('timeline'),
-  events: z.array(z.object({ when: z.string().trim().min(1).max(40), label: short, note: z.string().max(400).optional() })).min(2).max(12),
+  events: z.array(z.object({ when: words(40), label: short, note: z.string().max(400).optional() })).min(2).max(12),
 })
 
 const Map = z.object({
@@ -147,7 +149,7 @@ export const Answer = z.discriminatedUnion('type', [
   z.object({ type: z.literal('choice'), options: z.array(option).min(2).max(6) }),
   z.object({ type: z.literal('many'), options: z.array(option).min(3).max(8) }),
   z.object({ type: z.literal('number'), value: expr.describe('A number or a sum such as "120*0.5"'), tolerance: z.number().min(0).optional(), unit: z.string().max(20).optional(), traps: z.array(z.object({ value: expr, mistake: short, say: z.string().max(400) })).max(4).default([]).describe('Wrong results that show a known mistake') }),
-  z.object({ type: z.literal('blank'), accept: z.array(z.string().trim().min(1).max(80)).min(1).max(12) }),
+  z.object({ type: z.literal('blank'), accept: z.array(words(80)).min(1).max(12) }),
   z.object({ type: z.literal('order'), items: z.array(short).min(3).max(8).describe('In the right order'), before: z.array(z.tuple([z.number().int().min(0), z.number().int().min(0)])).min(1).max(20).optional().describe('Only when several orders are right: pairs [a, b] meaning item a must come before item b') }),
   z.object({ type: z.literal('sort'), groups: z.array(z.string().trim().min(1).max(40)).min(2).max(4), items: z.array(z.object({ text: short, group: z.number().int().min(0) })).min(2).max(10) }),
   z.object({ type: z.literal('spot'), lines: z.array(short).min(3).max(8), wrong: z.number().int().min(0).describe('Index of the one wrong line'), fix: short }),
@@ -209,6 +211,8 @@ export type Guess = z.infer<typeof Guess>
 // ---------------------------------------------------------------- checks a schema cannot express
 
 type Problem = { at: string; problem: string }
+/** Which part of which step went wrong, so the right example can be sent back with the problem. */
+export type Broken = { step: number; visual?: string; answer?: string }
 
 function tryFormula(source: string, known: string[], at: string, out: Problem[]): void {
   try {
@@ -412,22 +416,44 @@ function hasGuess(v: Visual | undefined): boolean {
   return v.type === 'compare' ? v.rows.some((r) => r.hide) : (v.type === 'plot' || v.type === 'system') && !!v.goal
 }
 
-export type Checked = { steps: Step[]; problems: Problem[] }
+export type Checked = { steps: Step[]; problems: Problem[]; broken: Broken[]; ignored: string[] }
+
+/** Fields the format does not have. Dropping them silently hides the real mistake: `sliders` instead of `controls`. */
+function unknownFields(raw: unknown, kept: unknown, at: string): string[] {
+  if (Array.isArray(raw) && Array.isArray(kept)) return raw.flatMap((r, i) => unknownFields(r, kept[i], `${at}.${i}`))
+  if (!raw || !kept || typeof raw !== 'object' || typeof kept !== 'object') return []
+  return Object.entries(raw).flatMap(([k, v]) => (k in kept ? unknownFields(v, (kept as Record<string, unknown>)[k], `${at}.${k}`) : [`${at}.${k}`]))
+}
+
+const typeIn = (item: unknown, ...path: string[]): string | undefined => {
+  const found = path.reduce<unknown>((o, k) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined), item)
+  return typeof found === 'string' ? found : undefined
+}
 
 /** Checks steps one by one, so one broken step does not cost the student the whole lesson. */
 export function checkSteps(raw: unknown[]): Checked {
   const steps: Step[] = []
   const problems: Problem[] = []
+  const broken: Broken[] = []
+  const ignored: string[] = []
   raw.forEach((item, i) => {
-    const at = `steps.${i}`
+    const kind = typeIn(item, 'kind')
+    const at = `step ${i + 1}${kind ? ` (${kind})` : ''}`
+    const visual = typeIn(item, 'visual', 'type') ?? typeIn(item, 'rescue', 'visual', 'type')
+    const answer = typeIn(item, 'question', 'answer', 'type') ?? typeIn(item, 'rescue', 'question', 'answer', 'type')
     const parsed = Step.safeParse(item)
+    if (parsed.success) ignored.push(...unknownFields(item, parsed.data, at))
     if (!parsed.success) {
+      broken.push({ step: i, ...(visual && { visual }), ...(answer && { answer }) })
       problems.push(...parsed.error.issues.slice(0, 5).map((issue) => ({ at: [at, ...issue.path.map(String)].join('.'), problem: issue.message })))
       return
     }
     const found = stepProblems(parsed.data, at)
-    if (found.length) problems.push(...found)
+    if (found.length) {
+      problems.push(...found)
+      broken.push({ step: i, ...(visual && { visual }), ...(answer && { answer }) })
+    }
     else steps.push(parsed.data)
   })
-  return { steps, problems }
+  return { steps, problems, broken, ignored }
 }

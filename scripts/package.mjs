@@ -19,6 +19,7 @@ cpSync('dist/screens', 'plugin/server/screens', { recursive: true })
 writeFileSync('plugin/server/package.json', json({ type: 'module' }))
 
 const about = JSON.parse(readFileSync('plugin/.claude-plugin/plugin.json', 'utf8'))
+rmSync('release', { recursive: true, force: true })
 mkdirSync('release', { recursive: true })
 writeFileSync('release/profx-plugin.zip', zipSync(pack('plugin')))
 

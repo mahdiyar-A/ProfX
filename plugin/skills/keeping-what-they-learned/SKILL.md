@@ -1,5 +1,6 @@
 ---
 name: keeping-what-they-learned
+user-invocable: false
 description: "Save and bring back what a student learned with ProfX: notes in their own words linked to the page, a one-page cheat sheet built around what they found hard, their progress across courses, and short reviews when ideas are due. Use for \"save this\", \"my notes\", \"cheat sheet\", \"what do I know so far?\", \"where did we stop?\", \"what should I review?\". Not for general note-taking or files outside their learning."
 ---
 

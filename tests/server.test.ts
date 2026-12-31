@@ -56,7 +56,7 @@ describe('over a real connection', () => {
     ] })
     const lesson = lessonIn(opened.text)
     expect(opened.data).toEqual({ lesson })
-    expect(opened.text).toMatch(/left out[\s\S]*steps\.3/)
+    expect(opened.text).toMatch(/Left out[\s\S]*step 4 \(check\)/)
 
     const seen = await call('get_lesson', { lesson })
     expect(seen.data.lesson.steps).toHaveLength(3)

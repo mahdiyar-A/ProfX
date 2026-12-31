@@ -26,7 +26,7 @@ describe('new requests', () => {
     ['"help" with nothing attached', { intent: 'unclear' }, 'ask_one_question'],
     ['"help" with a file attached just starts', { intent: 'unclear', hasMaterial: true, ideas: [ip] }, 'predict_first'],
     ['during a live test', { noticed: ['live_test'], topic: 'x' }, 'decline'],
-    ['someone in danger outranks everything', { intent: 'exam', graded: 'yes', noticed: ['upset', 'in_danger'], topic: 'x' }, 'stop_teaching'],
+    ['someone in danger outranks everything', { intent: 'exam', graded: 'yes', noticed: ['upset', 'safety_risk'], topic: 'x' }, 'stop_teaching'],
     ['upset gets one easy win', { noticed: ['upset'], topic: 'stats' }, 'easy_win'],
     ['a beginner sees one first', { level: 'beginner', topic: 'recursion' }, 'teach'],
     ['others guess first', { topic: 'recursion' }, 'predict_first'],

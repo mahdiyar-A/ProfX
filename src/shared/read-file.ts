@@ -321,9 +321,8 @@ function splitTextLines(lines: TextLine[], maxChars = 2500): Page[] {
 }
 
 function headingText(line: string): string | undefined {
-  const match = line.match(/^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/)
-  if (match?.[2]) return match[2].trim()
-  return undefined
+  if (line.length > 300) return undefined
+  return /^(#{1,6})\s+(.*)$/.exec(line.trim())?.[2]?.replace(/#+$/, '').trim() || undefined
 }
 
 function linesFromPlainText(value: string): TextLine[] {
@@ -794,7 +793,7 @@ function imageExtension(ext: string): boolean {
   return ['gif', 'jpeg', 'jpg', 'png', 'webp'].includes(ext)
 }
 
-export async function readFile(name: string, bytes: Uint8Array, pdf?: PdfLib): Promise<ReadFile> {
+export async function readFile(name: string, bytes: Uint8Array, pdf?: PdfLib, most = LIMITS.bytes): Promise<ReadFile> {
   const safeName = typeof name === 'string' ? name : ''
   if (!(bytes instanceof Uint8Array)) return emptyResult(safeName, 'other', 'unreadable')
   if (bytes.length === 0) return emptyResult(safeName, 'other', 'empty')
@@ -802,7 +801,7 @@ export async function readFile(name: string, bytes: Uint8Array, pdf?: PdfLib): P
   const pdfContent = hasMagic(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])
   const imageContent = isImage(bytes)
   const zipContent = isZip(bytes)
-  if (bytes.byteLength > LIMITS.bytes) {
+  if (bytes.byteLength > most) {
     const kind: FileKind = pdfContent || ext === 'pdf' ? 'pdf' :
       imageContent || imageExtension(ext) ? 'image' : ext === 'docx' ? 'document' :
         ext === 'pptx' ? 'slides' : 'other'

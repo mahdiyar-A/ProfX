@@ -1,5 +1,6 @@
 ---
 name: explaining-another-way
+user-invocable: false
 description: "Explain an idea again in a truly different way when the first explanation did not land: simpler words, an everyday case, a story, building it from zero, a recipe, their own hobby, or a second language. Use for \"I still don't get it\", \"simpler\", \"explain like I'm 10\", \"give me an analogy\", \"explain it in Farsi\", \"why should I care?\". Not for plain translation or rewriting a text."
 ---
 

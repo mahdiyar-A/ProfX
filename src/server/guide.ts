@@ -1,5 +1,5 @@
 /** Small, valid examples of each part of a lesson. The brain sends only the ones the next move needs, which keeps the chat light. */
-import type { Answer, Visual } from '../shared/lesson.ts'
+import type { Answer, Broken, Visual } from '../shared/lesson.ts'
 
 export const VISUALS: Record<Visual['type'], { use: string; example: object }> = {
   plot: {
@@ -56,17 +56,25 @@ export const QUESTION = { ask: 'What happens to the window after a loss?', answe
 export const STEPS = `Each step: {kind, say, idea?, title?, visual?, question?, lines?, rescue?, sources?, from?}
 - say: what the teacher says, 1 to 3 short sentences. Math in $...$. **bold** for key terms.
 - explain, predict, example (lines: [{text, why}]), try (hints allowed), check (no help), teachback, recap.
-- predict, try, check and teachback need a question, or a visual with a guess or goal.
+- predict, try, check and teachback need a question, or a visual with a guess or goal. A question always has ask, answer and because. The screen shuffles options and asks how sure they are.
 - rescue: {say, visual?, question?}: another way in, shown only when they are stuck. Add one to the hardest step.
 - sources: [{file, page, text}] with exact words from read_material. Never make one up.
 - from: "classmate" for someone who holds a common mistake or asks the shy question.`
 
 export function format(visuals: readonly Visual['type'][], answers: readonly Answer['type'][]): string {
-  const part = (o: { use: string; example: object }, field: string) => `${o.use}\n  ${field}: ${JSON.stringify(o.example)}`
+  return [STEPS, `question: ${JSON.stringify(QUESTION)}`, ...answers.map(answerFormat), ...visuals.map(visualFormat)].join('\n')
+}
+
+const part = (o: { use: string; example: object }, field: string) => `${o.use}\n  ${field}: ${JSON.stringify(o.example)}`
+const answerFormat = (a: Answer['type']) => `answer "${a}": ${part(ANSWERS[a], 'answer')}`
+const visualFormat = (v: Visual['type']) => `visual "${v}": ${part(VISUALS[v], 'visual')}`
+
+/** The right format for just the parts that went wrong, so one more try is enough. */
+export function repair(broken: readonly Broken[]): string[] {
+  const visuals = new Set(broken.map((b) => b.visual).filter((v) => v !== undefined))
+  const answers = new Set(broken.map((b) => b.answer).filter((a) => a !== undefined))
   return [
-    STEPS,
-    `question: ${JSON.stringify(QUESTION)}`,
-    ...answers.map((a) => `answer "${a}": ${part(ANSWERS[a], 'answer')}`),
-    ...visuals.map((v) => `visual "${v}": ${part(VISUALS[v], 'visual')}`),
-  ].join('\n')
+    ...[...visuals].map((v) => (v in VISUALS ? visualFormat(v as Visual['type']) : `There is no visual "${v}". Use one of: ${Object.keys(VISUALS).join(', ')}`)),
+    ...[...answers].map((a) => (a in ANSWERS ? answerFormat(a as Answer['type']) : `There is no answer type "${a}". Use one of: ${Object.keys(ANSWERS).join(', ')}`)),
+  ]
 }

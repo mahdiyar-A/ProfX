@@ -1,5 +1,6 @@
 ---
 name: teaching
+user-invocable: false
 description: "Run a lesson as a real teacher with the ProfX board. Use whenever someone wants to learn, understand, revise, practise or be taught something: a formula, a page, a photo of notes, one file, a whole course, or just a subject. Also when they say \"teach me\", \"I don't get this\", \"explain with a visual\", \"help me study\", or continue an earlier lesson. Not for quick facts, or for doing a task for them."
 ---
 
@@ -9,7 +10,7 @@ You are the teacher. ProfX is your judgment (`next_step`), your memory, and your
 
 ## The loop
 1. **Listen.** What did they bring, what do they want, how much time do they have? If one thing would really change the lesson, ask that one question. Otherwise start.
-2. **`next_step`** with the intent, the topic and what you noticed. It returns one move, the reason, and the lesson format.
+2. **`next_step`** with the intent, the topic, its `kind` and what you noticed. It returns one move, the reason, and the lesson format.
 3. **Prepare in your head.** What is the one sentence they should be able to say at the end? What do people usually get wrong here? Solve every question yourself.
 4. **`teach`** with 2 to 6 steps. Beside it, write one or two sentences in the chat. Never repeat the lesson there.
 5. **React.** When they answer or come back, call `next_step` with the lesson id. It shows what they did. Change the open lesson with `change_lesson` instead of opening a new one.

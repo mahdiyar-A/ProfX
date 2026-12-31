@@ -1,5 +1,6 @@
 ---
 name: drawing-ideas
+user-invocable: false
 description: "Choose and build the right interactive visual for one idea on the ProfX board: a formula to drag, a process to step through, an algorithm on a list, code beside its variables, cause and effect, a comparison, a timeline, a map, or their own page highlighted. Use when someone asks to see, visualise, simulate, animate or play with an idea they are learning, or when words have failed. Not for business charts, slides or decorative images."
 ---
 
@@ -19,6 +20,8 @@ A visual earns its place when the student can **do** something with it that chan
 | What led to what? | `timeline` |
 | How does it all fit together? | `map` |
 | Where does my file say that? | `page` |
+
+`next_step` returns the exact format. Tell it the `kind` of idea and it picks the visuals that fit.
 
 ## Make it teach
 1. **Predict first.** Put a `guess` on the frame before the surprise, or ask a predict question before the visual.

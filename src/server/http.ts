@@ -6,7 +6,8 @@ import { createMcpHandler } from '@modelcontextprotocol/server'
 import { buildServer, type Setup } from './tools.ts'
 
 const BODY = 4_000_000
-const PER_MINUTE = 240
+// Chats call from a few shared addresses, so one address can be many students.
+const PER_MINUTE = 1200
 
 /** A bucket per caller that refills over a minute. */
 export function limiter(perMinute: number, now: () => number = Date.now) {
@@ -29,8 +30,21 @@ export const screenDomain = (url: string) => `${createHash('sha256').update(url)
 
 function caller(req: IncomingMessage, behindProxy: boolean): string {
   // The last entry is the one our own proxy added. Earlier ones can be made up by the caller.
+  if (process.env.RENDER && req.headers['cf-connecting-ip']) return String(req.headers['cf-connecting-ip'])
   const forwarded = behindProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)?.trim() : ''
   return forwarded || req.socket.remoteAddress || 'unknown'
+}
+
+/** Reads the whole request, or nothing if it is too big. */
+async function bodyOf(req: IncomingMessage): Promise<Buffer | undefined> {
+  const parts: Buffer[] = []
+  let size = 0
+  for await (const part of req as AsyncIterable<Buffer>) {
+    size += part.length
+    if (size > BODY) return undefined
+    parts.push(part)
+  }
+  return Buffer.concat(parts)
 }
 
 async function send(res: ServerResponse, response: Response): Promise<void> {
@@ -50,7 +64,7 @@ export function startHttp(setup: Setup, options: { port: number; publicUrl?: str
 
   const server = createServer(async (req, res) => {
     for (const [k, v] of Object.entries(cors)) res.setHeader(k, v)
-    const path = new URL(req.url ?? '/', 'http://x').pathname
+    const path = (req.url ?? '/').split('?')[0]
     if (req.method === 'OPTIONS') return void res.writeHead(204).end()
     if (path === '/health') return void res.writeHead(200, { 'content-type': 'text/plain' }).end('ok')
     if (path !== '/mcp') return void res.writeHead(404, { 'content-type': 'text/plain' }).end('ProfX is a plugin. Add this address plus /mcp to your chat as a connector.')
@@ -61,8 +75,11 @@ export function startHttp(setup: Setup, options: { port: number; publicUrl?: str
       for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : v)
       const stop = new AbortController()
       res.on('close', () => stop.abort())
-      const hasBody = req.method !== 'GET' && req.method !== 'HEAD'
-      const request = new Request(`http://${req.headers.host ?? 'localhost'}${req.url}`, { method: req.method ?? 'POST', headers, signal: stop.signal, ...(hasBody && { body: Readable.toWeb(req) as ReadableStream, duplex: 'half' }) } as RequestInit)
+      const body = req.method === 'GET' || req.method === 'HEAD' ? Buffer.alloc(0) : await bodyOf(req)
+      if (!body) return void res.writeHead(413, { connection: 'close' }).end()
+      // Many messages in one request would slip past the limit above.
+      if (body.subarray(0, 100).toString().trimStart().startsWith('[')) return void res.writeHead(400, { 'content-type': 'text/plain' }).end('Send one message per request.')
+      const request = new Request('http://localhost/mcp', { method: req.method ?? 'POST', headers, signal: stop.signal, ...(body.length && { body: new Uint8Array(body) }) })
       await send(res, await handler.fetch(request))
     } catch (error) {
       console.error('request failed:', error)

@@ -26,8 +26,12 @@ type Props = {
   onStuck?: (() => void) | undefined
 }
 
+/** Answers not sent yet, so a look at another step does not lose what was typed. */
+const drafts = new Map<string, unknown>()
+
 export function QuestionView({ q, kind, known, exam, helped, onTry, onOver, onStuck }: Props) {
-  const [value, setValue] = useState<unknown>()
+  const [value, setDraft] = useState<unknown>(() => (known ? undefined : drafts.get(q.id!)))
+  const setValue = (v: unknown) => { drafts.set(q.id!, v); setDraft(v) }
   const [hints, setHints] = useState(0)
   const [tries, setTries] = useState<Try[]>([])
   const [checked, setChecked] = useState(false)

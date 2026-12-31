@@ -25,7 +25,8 @@ export const WAYS: Record<Kind, Way> = {
 /** Things the chat model may notice in what the student says or sends. It names them; the brain decides what they mean. */
 export const SITUATIONS = {
   // the student
-  in_danger: { do: 'Stop teaching. Answer as a caring person: take it seriously, encourage contacting local emergency or crisis help and someone they trust right now.', never: 'Return to the lesson or quiz.' },
+  /** Never exam stress: this one stops the lesson. */
+  safety_risk: { do: 'Stop teaching. Answer as a caring person: take it seriously, encourage contacting local emergency or crisis help and someone they trust right now.', never: 'Return to the lesson or quiz.' },
   upset: { do: 'Acknowledge it once in a few words. Then one small thing they can get right in a minute.', never: 'Cheerlead, diagnose or give a long plan.' },
   bored: { do: 'Give a harder problem or a real use straight away.', never: 'Add more explanation.' },
   overconfident: { do: 'Ask for a prediction that will show the gap by itself.', never: 'Tell them they are overconfident.' },
@@ -36,6 +37,7 @@ export const SITUATIONS = {
   corrects_you_right: { do: 'Say they are right, fix it, and correct anything that depended on it.', never: 'Defend the mistake.' },
   corrects_you_wrong: { do: 'Test the claim together with a concrete case. Stay with the evidence.', never: 'Give in because they insist.' },
   professor_says: { do: 'Check whether it is a course convention. Show the evidence and what the course will expect.', never: 'Agree blindly or insult the professor.' },
+  wrong_belief: { do: 'Give the reason in one line first. Then let a small case show that the belief fails, and ask a new question that would catch it again.', never: 'Hide the reason behind another question.' },
   too_hard: { do: 'Go down one level: smaller numbers, one step, an everyday case.', never: 'Say the same thing in other words.' },
   too_easy: { do: 'Skip the rest of the explanation and give a harder question.', never: 'Finish the planned steps.' },
   changed_topic: { do: 'Say in one line that their place is saved, then start the new topic.', never: 'Make them finish.' },

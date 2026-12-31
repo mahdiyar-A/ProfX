@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import type { VisualOf } from '../../shared/lesson.ts'
 import { formula } from '../../shared/math.ts'
 import { Goal, niceStep, Slider, useGoal, useWidth, type VisualProps } from '../parts.tsx'
@@ -9,6 +9,7 @@ const SAMPLES = 160
 const DASHES = [undefined, '7 4', '2 4', '10 3 2 3']
 
 export function Plot({ v, cue, onDone }: VisualProps<VisualOf<'plot'>>) {
+  const clip = useId()
   const [ref, width] = useWidth<HTMLDivElement>()
   const start = useMemo(() => Object.fromEntries(v.controls.map((c) => [c.name, c.start])), [v])
   const [now, setNow] = useState<Values>(start)
@@ -57,13 +58,13 @@ export function Plot({ v, cue, onDone }: VisualProps<VisualOf<'plot'>>) {
     <div ref={ref} className="plot">
       {v.equation && <Formula tex={v.equation} block />}
       <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label={summary}>
-        <clipPath id="plot-box"><rect x={box.l} y={box.t - 4} width={box.r - box.l} height={box.b - box.t + 4} /></clipPath>
+        <clipPath id={clip}><rect x={box.l} y={box.t - 4} width={box.r - box.l} height={box.b - box.t + 4} /></clipPath>
         {yTicks.map((t) => <g key={t}><line className="grid" x1={box.l} x2={box.r} y1={py(t)} y2={py(t)} /><text className="tick" x={box.l - 6} y={py(t) + 4} textAnchor="end">{number(t)}</text></g>)}
         {ticks(v.x.min, v.x.max, width < 420 ? 4 : 6).map((t) => <text key={t} className="tick" x={px(t)} y={box.b + 16} textAnchor="middle">{number(t)}</text>)}
         <line className="axis" x1={box.l} x2={box.r} y1={py(clamp(0, low, high))} y2={py(clamp(0, low, high))} />
         <text className="axis-name" x={(box.l + box.r) / 2} y={height - 6} textAnchor="middle">{v.x.label}</text>
         <text className="axis-name" x={2} y={12}>{v.y.label}</text>
-        <g clipPath="url(#plot-box)">
+        <g clipPath={`url(#${clip})`}>
           {shade && <path className="shade" d={shade} />}
           {before && curves.filter((c) => moves(c.f.names)).map((c, i) => <path key={i} className="curve was" d={line(c.f, before)} />)}
           {curves.map((c, i) => <path key={i} className={moves(c.f.names) ? 'curve mine' : 'curve'} strokeDasharray={DASHES[i]} d={line(c.f, now)} />)}

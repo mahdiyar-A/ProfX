@@ -51,6 +51,14 @@ export function keyOf(name: string): string {
 type Flat = { text: string; at: number[] }
 
 /** Letters, digits and signs that carry meaning, with a way back to the original place. Survives line breaks, hyphenation and spacing. */
+const flat = new WeakMap<object, Flat>()
+/** Each page is prepared once, however many quotes are looked up in it. */
+function flatPage(p: { text: string }): Flat {
+  const known = flat.get(p) ?? flatten(p.text)
+  flat.set(p, known)
+  return known
+}
+
 function flatten(s: string): Flat {
   let text = ''
   const at: number[] = []
@@ -58,7 +66,7 @@ function flatten(s: string): Flat {
     const ch = String.fromCodePoint(s.codePointAt(i)!)
     const before = s[i - 1] ?? ' '
     const after = s[i + ch.length] ?? ' '
-    let kept = plain(ch).replace(/[^\p{L}\p{M}\p{N}\p{Sm}*/^%-]/gu, '')
+    let kept = /[a-z0-9]/.test(ch) ? ch : ch === ' ' || ch === '\n' ? '' : plain(ch).replace(/[^\p{L}\p{M}\p{N}\p{Sm}*/^%-]/gu, '')
     // A hyphen inside or at the end of a word is only spelling. Before a number it is a minus sign.
     if (kept === '-' && !(/\d/.test(plain(after)) && !/[\p{L}\p{N}]/u.test(before))) kept = ''
     if (/[.,]/.test(ch) && /\p{Nd}/u.test(before) && /\p{Nd}/u.test(after)) kept = ch
@@ -111,10 +119,11 @@ export function checkQuote(quote: Source, files: readonly ReadFile[], relayed: R
   if (needle.length < 3) return { ok: false, why: 'the quote has no words in it' }
   const origin = relayed.has(file.name)
   const on = (p: { n: number; text: string }): Source | undefined => {
-    const hay = flatten(p.text)
+    const hay = flatPage(p)
     const exact = hay.text.indexOf(needle)
     if (exact >= 0) return { file: file.name, page: p.n, text: original(p.text, hay, exact, exact + needle.length), match: origin ? 'relayed' : 'exact' }
-    if (needle.length < 24) return undefined
+    // Loose matching is slow and only believable near the page that was named.
+    if (needle.length < 24 || Math.abs(p.n - page.n) > 2) return undefined
     const near = closest(needle, hay.text)
     // A changed number or a "not" changes the meaning, so those must be the same.
     if (near.score < 0.82) return undefined
@@ -170,13 +179,15 @@ export function mergeIdeas(old: readonly Idea[], incoming: readonly IdeaInput[],
       else notes.push(`${input.name}: quote removed, ${found.why}.`)
     }
     const known = ideas.get(id)
+    // An idea first named in passing has no real kind or description yet.
+    const bare = !!known?.gist.startsWith('Part of ')
     const same = (a: Source, b: Source) => a.file === b.file && a.page === b.page && a.text === b.text
     const conflict = input.conflict ?? known?.conflict
     ideas.set(id, {
       id,
       name: known?.name ?? input.name,
       also: [...new Set([...(known?.also ?? []), ...input.also, ...(known && known.name !== input.name ? [input.name] : [])])].slice(0, 12),
-      kind: known?.kind ?? input.kind,
+      kind: known && !(bare && !input.gist.startsWith('Part of ')) ? known.kind : input.kind,
       gist: known && input.gist.startsWith('Part of ') ? known.gist : input.gist,
       courses: [...new Set([...(known?.courses ?? []), course])],
       needs: known?.needs ?? [],
