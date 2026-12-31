@@ -268,7 +268,14 @@ test('draws the curve they expect first, then the real one over it', async ({ pa
   await page.mouse.move(box.x + box.width - 8, box.y + box.height * 0.8, { steps: 6 })
   await page.mouse.up()
   await button(app, 'Show the real one').click()
-  await expect(app.locator('.told')).toContainText('you drew')
+  await expect(app.locator('.told')).toContainText(/At [\d.]+ minutes you drew/)
+  // No line runs through a curve's name, wherever the student drew.
+  const crossed = await app.locator('.plot svg').evaluate((svg) => {
+    const names = [...svg.querySelectorAll<SVGTextElement>('.curve-name')].map((t) => ({ name: t.textContent, b: t.getBBox() }))
+    const lines = [...svg.querySelectorAll<SVGPathElement>('path.curve')].map((p) => { const long = p.getTotalLength(); return Array.from({ length: 600 }, (_, i) => p.getPointAtLength((long * i) / 599)) })
+    return { names: names.length, hit: names.filter(({ b }) => lines.some((l) => l.some((p) => p.x > b.x && p.x < b.x + b.width && p.y > b.y + 2 && p.y < b.y + b.height - 2))).map((n) => n.name) }
+  })
+  expect(crossed).toEqual({ names: 2, hit: [] })
   await expect(app.getByText('Real coffee')).toBeVisible()
   await expect.poll(() => page.evaluate(() => JSON.stringify((window as any).chat))).toContain('drew the curve they expected')
   // The mark for the keyboard sits on the handle, never as a box around the words.

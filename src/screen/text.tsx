@@ -45,6 +45,16 @@ export function Text({ children, className, as: Tag = 'p' }: { children: string;
   return <Tag dir="auto" lang={useContext(Language)} className={className}>{rich(children)}</Tag>
 }
 
+/** Names a place on an axis the way people say it: "At 17.5 minutes", "At 3 m/s", "Where price is 5". */
+export function place(axis: string, value: number): string {
+  const label = axis.trim()
+  const unit = /\(([^()]+)\)$|,\s*([^,]+)$/.exec(label)
+  const word = /^(milli|micro|nano)?(seconds|minutes|hours|days|weeks|months|years|met(er|re)s|kilomet(er|re)s|centimet(er|re)s|grams|kilograms|lit(er|re)s|degrees|volts|percent)$/i.test(label) ? label.toLowerCase() : unit?.[1] ?? unit?.[2]
+  // A lone letter other than a common unit is a symbol, as in "Price (P)".
+  if (word && !/^[^\W\d_mshgKVAWNJL]$/u.test(word)) return `At ${number(value, word)}`
+  return `Where ${label.replace(/^\p{Lu}(?=\p{Ll})/u, (c) => c.toLowerCase())} is ${number(value)}`
+}
+
 export function number(value: number, unit?: string): string {
   if (!Number.isFinite(value)) return 'not defined'
   const size = Math.abs(value)

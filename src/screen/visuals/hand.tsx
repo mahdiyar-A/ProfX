@@ -55,7 +55,7 @@ export function Hand({ hand, box, low, high, x, yLabel, ask, start }: { hand: Re
   return (
     <g className="hand">
       {drawn.length > 1 && <path className="curve mine" d={drawn.map((y, i) => `${i ? 'L' : 'M'}${px(i).toFixed(1)} ${py(y).toFixed(1)}`).join('')} />}
-      {shown ? <text className="curve-name mine" x={px(COLUMNS * 0.5)} y={py(drawn[COLUMNS / 2]!) - 10} textAnchor="middle">You</text> : <>
+      {!shown && <>
         <circle className="point" cx={px(0)} cy={py(first)} r={5} />
         {!drawn.length && <text className="hand-hint" x={(box.l + box.r) / 2} y={(box.t + box.b) / 2} textAnchor="middle">Draw your curve from the dot</text>}
         {drawn.length > 0 && <circle className="hand-tip" cx={px(key)} cy={py(here)} r={6} />}
