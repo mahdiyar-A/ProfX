@@ -259,7 +259,8 @@ export class Room {
 
   async ideas(course?: string): Promise<Idea[]> {
     const all = await this.values<Idea>('idea')
-    return (course ? all.filter((i) => i.courses.includes(course)) : all).sort((a, b) => b.importance.score - a.importance.score)
+    const here = course ? all.filter((i) => i.courses.includes(course)).map((i) => ({ ...i, importance: i.byCourse?.[course] ?? i.importance })) : all
+    return here.sort((a, b) => b.importance.score - a.importance.score)
   }
   attempts(): Promise<Attempt[]> {
     return (this.#attempts ??= this.values<Attempt>('attempt'))
