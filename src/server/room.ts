@@ -65,7 +65,7 @@ function kindOf(steps: unknown[]): IdeaKind | undefined {
 
 /** The saved file a source points at, if it is one. A page address never is. */
 function namedFile(where: string, files: readonly ReadFile[]): ReadFile | undefined {
-  if (/^https?:/i.test(where)) return undefined
+  if (where.includes('/')) return undefined
   const low = (s: string) => s.toLowerCase()
   const bare = low(where.split(/[,;:(]|\s+p(?:age|\.)?\s*\d/i)[0]!).trim()
   const stem = (s: string) => low(s).replace(/\.[a-z0-9]{1,5}$/, '')
@@ -340,9 +340,10 @@ export class Room {
 
   /** What may be said about the exam of this course. */
   async exam(course: string): Promise<string[]> {
-    const [ideas, known, files] = await Promise.all([this.weighed(course), this.findings(course), this.filesFor(course)])
+    const [ideas, known, files] = await Promise.all([this.weighed(course), this.findings(course), this.files()])
     let pastExams = false
-    for (const f of files) pastExams ||= guessRole({ ...f, pages: await this.pages(f) }) === 'past exam'
+    // Only needed to decide whether to look further. A file saved under no course says nothing about this one.
+    if (!known.looked) for (const f of files.filter((x) => x.course === course)) pastExams ||= guessRole({ ...f, pages: await this.pages(f) }) === 'past exam'
     return examLines(ideas, known, pastExams)
   }
 

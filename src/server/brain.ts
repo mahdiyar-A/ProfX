@@ -367,7 +367,7 @@ export function planPath(ideas: readonly Idea[], attempts: readonly Attempt[], n
   const cost = (id: string) => WAYS[byId.get(id)!.kind].minutes * (known(id) ? 0.3 : state(id).level === 'learning' ? 0.6 : 1)
 
   const withBasics = (id: string, seen = new Set<string>()): string[] => {
-    if (seen.has(id) || done(id) || !byId.has(id)) return []
+    if (seen.has(id) || !byId.has(id) || done(id)) return []
     seen.add(id)
     return [...byId.get(id)!.needs.flatMap((n) => withBasics(n, seen)), id]
   }
