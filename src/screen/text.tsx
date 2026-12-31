@@ -5,7 +5,15 @@ import temml from 'temml'
 /** Money such as "$5 to $10" is not math: a formula never ends after a space or right before a digit. */
 const PARTS = /(\$\$[^$]+\$\$|\$(?=\S)[^$\n]*?[^\s$\\]\$(?!\d)|\*\*[^*\n]+\*\*|`[^`\n]+`)/
 
-export function Formula({ tex, block = false }: { tex: string; block?: boolean }) {
+const FUNCTIONS = 'min|max|log|ln|exp|sin|cos|tan|lim|gcd'
+/** Teachers often write a formula the way they would type it: min(1, N*2). Names stand upright and * is a multiplication dot. */
+export function tidy(tex: string, typed = false): string {
+  const names = tex.replace(new RegExp(`\\\\(?:text|math|operatorname)\\w*\\*?\\s*\\{[^}]*\\}|\\\\[a-zA-Z]+|(?<![a-zA-Z])(${FUNCTIONS})(?![a-zA-Z])`, 'g'), (all, name?: string) => (name ? `\\${name}` : all))
+  return typed ? names.replace(/(?<![\\a-zA-Z])sqrt\(([^()]*)\)/g, '\\sqrt{$1}').replace(/(?<=[\p{L}\p{N})}\]])\s*\*\s*(?=[\p{L}\p{N}(\\])/gu, ' \\cdot ') : names
+}
+
+export function Formula({ tex: written, block = false, typed = false }: { tex: string; block?: boolean; /** From a field that also takes plain typed formulas. */ typed?: boolean }) {
+  const tex = tidy(written, typed)
   const html = useMemo(() => {
     try {
       return temml.renderToString(tex, { displayMode: block, throwOnError: true, trust: false, maxExpand: 200, maxSize: [20, 20] })

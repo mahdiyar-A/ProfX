@@ -10,8 +10,9 @@ import { VisualView } from './visuals/index.tsx'
 import './theme.css'
 
 type Open = Lesson & { ideas: { id: string; name: string }[]; cue?: { id: string; step?: string; frame?: number; set?: Record<string, number>; say?: string }; waiting: { question: string; answer?: string }[] }
-type Fetched = { rev: number; lesson?: Open; done?: { question: string; result: Result; helped: boolean; answer?: string }[] }
-type Answered = { mark: { result: Result }; level?: string; due?: string }
+type Fetched = { rev: number; lesson?: Open; done?: { question: string; result: Result; helped: boolean; answer?: string; confidence?: 1 | 2 | 3 }[] }
+type Answered = { mark: { result: Result }; level?: string; due?: string; trace?: Trace }
+type Trace = { from: string; to: string; level: 'new' | 'learning' | 'practised' | 'proven' }
 
 /** Hebrew, Arabic, Persian and Urdu lessons are laid out from the right. */
 const direction = (l: Lesson) => (/[\u0590-\u08ff]/.test(l.title + (l.steps[0]?.say ?? '')) ? 'rtl' : 'ltr')
@@ -69,7 +70,7 @@ function merge(old: Record<string, Known>, lesson: Open, done: NonNullable<Fetch
     const last = tries.at(-1)!
     const step = lesson.steps.find((s) => questionsOf(s).some((q) => q.id === question))
     const own = step?.question?.id === question && step.question.answer.type === 'explain'
-    out[question] = { given: own ? last.answer : parsed(last.answer), result: last.result, helped: tries.length > 1 || last.helped, over: last.result === 'right' || step?.kind !== 'try' || step.rescue?.question?.id === question || step.question?.answer.type === 'explain' }
+    out[question] = { given: own ? last.answer : parsed(last.answer), result: last.result, helped: tries.length > 1 || last.helped, ...(tries[0]!.confidence && { confidence: tries[0]!.confidence }), over: last.result === 'right' || step?.kind !== 'try' || step.rescue?.question?.id === question || step.question?.answer.type === 'explain' }
   }
   for (const w of lesson.waiting) out[w.question] = { ...(out[w.question]?.unsent && { unsent: true }), result: 'ungraded', helped: false, over: false, waiting: true, given: w.answer }
   return out
@@ -117,6 +118,7 @@ function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; know
   const at = found < 0 ? steps.length : found
   const [seen, setSeen] = useState<Set<string>>(new Set())
   const [unsaved, setUnsaved] = useState(0)
+  const [traces, setTraces] = useState<Record<string, Trace>>({})
   const top = useRef<HTMLDivElement>(null)
   const moved = useRef(false)
   // Coming back to answers already given matters more than an old pointer from the teacher.
@@ -129,10 +131,10 @@ function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; know
   const save = (t: Try, step: Step) => {
     const own = questionsOf(step).find((q) => q.id === t.question)?.answer.type === 'explain'
     const over = !own && (t.result === 'right' || step.kind !== 'try' || t.question === step.rescue?.question?.id)
-    setKnown((k) => ({ ...k, [t.question]: { result: t.result, helped: t.helped || t.hints > 0, over, given: t.response, ...(own && { waiting: true }) } }))
+    setKnown((k) => ({ ...k, [t.question]: { result: t.result, helped: t.helped || t.hints > 0, over, given: t.response, ...(t.confidence && { confidence: t.confidence }), ...(own && { waiting: true }) } }))
     const { result, ...sent } = t
     setUnsaved((n) => n + 1)
-    insist(() => call<Answered>('answer', { lesson: lesson.id, ...sent })).then(() => setUnsaved((n) => n - 1), () => undefined)
+    insist(() => call<Answered>('answer', { lesson: lesson.id, ...sent })).then((r) => { setUnsaved((n) => n - 1); if (r.trace) setTraces((all) => ({ ...all, [t.question]: r.trace! })) }, () => undefined)
     if (own) {
       void say(`I answered "${lesson.title}" in my own words: ${String(t.response)}\n\n(ProfX lesson ${lesson.id}, question ${t.question})`).then((ok) => { if (!ok) setKnown((k) => ({ ...k, [t.question]: { ...k[t.question]!, unsent: true } })) })
       expectNews()
@@ -148,7 +150,7 @@ function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; know
         <div role="status">{cue?.say && (!cue.step || cue.step === step?.id) && <Text className="cue">{cue.say}</Text>}</div>
       </div>
       {step
-        ? <StepView key={JSON.stringify(step)} step={step} lesson={lesson} known={known} big={big} cue={cue && (!cue.step || cue.step === step.id) ? cue : undefined} onTry={(t) => save(t, step)}
+        ? <StepView key={JSON.stringify(step)} step={step} lesson={lesson} known={known} trace={step.question && traces[step.question.id!]} big={big} cue={cue && (!cue.step || cue.step === step.id) ? cue : undefined} onTry={(t) => save(t, step)}
             onOver={(q) => setKnown((k) => ({ ...k, [q]: { result: k[q]?.result ?? 'wrong', helped: true, ...k[q], over: true } }))} expectNews={expectNews}
             onContinue={single ? undefined : () => { setSeen((s) => new Set(s).add(step.id!)); go(at + 1) }} />
         : lesson.complete ? <End lesson={lesson} known={known} expectNews={expectNews} /> : <Message text="The next part is on its way." wait />}
@@ -164,7 +166,7 @@ function Unsaved({ count }: { count: number }) {
   return late ? <p className="quiet-text" role="status">Your last answer is not saved yet. You can keep going.</p> : null
 }
 
-function StepView({ step, lesson, known, big, cue, onTry, onOver, onContinue, expectNews }: { step: Step; lesson: Open; known: Record<string, Known>; big: boolean; cue: Open['cue']; onTry: (t: Try) => void; onOver: (question: string) => void; onContinue: (() => void) | undefined; expectNews: () => void }) {
+function StepView({ step, lesson, known, trace, big, cue, onTry, onOver, onContinue, expectNews }: { step: Step; lesson: Open; known: Record<string, Known>; trace: Trace | undefined; big: boolean; cue: Open['cue']; onTry: (t: Try) => void; onOver: (question: string) => void; onContinue: (() => void) | undefined; expectNews: () => void }) {
   const [looked, setLooked] = useState(!step.visual)
   const [read, setRead] = useState(!step.lines.length)
   const [rescued, setRescued] = useState(false)
@@ -196,12 +198,47 @@ function StepView({ step, lesson, known, big, cue, onTry, onOver, onContinue, ex
         </section>
       )}
       {q && <div hidden={easier}><QuestionView q={q} kind={step.kind} known={k} exam={exam} helped={rescued} onTry={onTry} onOver={() => onOver(q.id!)} onStuck={step.rescue && !rescued ? () => setRescued(true) : undefined} /></div>}
+      {trace && settled && <Root trace={trace} lesson={lesson} expectNews={expectNews} />}
       <Sources list={[...step.sources, ...(settled ? (q?.sources ?? []) : [])].filter((s) => step.visual?.type !== 'page' || s.file !== step.visual.file || s.page !== step.visual.page)} lesson={lesson.id} />
       <div className="foot">
         {!exam && step.visual?.type !== 'map' && <More step={step} lesson={lesson} expectNews={expectNews} />}
         {onContinue && settled && <button className={main ? 'main' : 'soft'} onClick={onContinue}>Continue</button>}
       </div>
     </article>
+  )
+}
+
+const SHOWN = { new: 'not shown yet', learning: 'still shaky', practised: 'due again', proven: 'due again' }
+/** Two misses in a row usually start earlier. This shows where, and offers to go there. */
+function Root({ trace, lesson, expectNews }: { trace: Trace; lesson: Open; expectNews: () => void }) {
+  const [told, setTold] = useState<string>()
+  const go = async () => {
+    const words = `Check me on ${trace.to} first.`
+    setTold((await say(`${words}\n\n(ProfX lesson ${lesson.id})`)) ? 'Asked. The answer comes in the chat, or right here.' : `Say this in the chat: ${words}`)
+    expectNews()
+  }
+  return (
+    <section className="root" aria-label="Where this comes from">
+      <h2>This may start earlier</h2>
+      <div className="root-line"><span className="root-idea missed"><Text as="span">{trace.from}</Text><small>missed twice</small></span><span className="root-link">rests on</span><span className="root-idea"><Text as="span">{trace.to}</Text><small>{SHOWN[trace.level]}</small></span></div>
+      {told ? <p className="quiet-text" role="status">{told}</p> : <button className="soft" onClick={go}>Go there first</button>}
+    </section>
+  )
+}
+
+const SURE = { 3: 'Certain', 2: 'Fairly sure', 1: 'Guessing' } as const
+/** Knowing what you know is half of studying. This sets how sure they were against how it went. */
+function Sure({ known }: { known: Known[] }) {
+  const said = known.filter((k) => k.confidence && k.result !== 'ungraded')
+  if (said.length < 2) return null
+  const count = (c: 1 | 3, right: boolean) => said.filter((k) => k.confidence === c && (k.result === 'right') === right).length
+  const [over, under] = [count(3, false), count(1, true)]
+  return (
+    <section className="sureness">
+      <h2>How sure you were</h2>
+      <dl>{([3, 2, 1] as const).map((c) => { const row = said.filter((k) => k.confidence === c).sort((a, b) => Number(b.result === 'right') - Number(a.result === 'right')); return row.length > 0 && <div key={c}><dt>{SURE[c]}</dt><dd>{row.map((k, i) => <i key={i} className={k.result === 'right' ? 'hit' : 'miss'} />)}<span>{row.filter((k) => k.result === 'right').length} of {row.length} right</span></dd></div> })}</dl>
+      <p>{over ? `You were certain about ${over === 1 ? 'one' : over} that ${over === 1 ? 'was' : 'were'} not right. Look at ${over === 1 ? 'that one' : 'those'} first.` : under ? `You know more than you think: ${under === 1 ? 'one' : under} you called a guess ${under === 1 ? 'was' : 'were'} right.` : 'You judged yourself well.'}</p>
+    </section>
   )
 }
 
@@ -303,7 +340,8 @@ function End({ lesson, known, expectNews }: { lesson: Open; known: Record<string
   const part = (title: string, list: Step[]) => list.length > 0 && <section><h2>{title}</h2><ul>{list.map((s) => <Text key={s.id} as="li">{s.question!.ask.replaceAll('___', '…')}</Text>)}</ul></section>
   return (
     <article className="end" aria-live="polite">
-      <h1>{asked.length ? `${alone.length} of ${asked.length} on your own` : 'That is the whole lesson'}</h1>
+      <h1>{asked.length ? <><span className="score">{alone.length} of {asked.length}</span> on your own</> : 'That is the whole lesson'}</h1>
+      <Sure known={asked.flatMap((s) => { const k = known[s.question!.id!]; return k ? [k] : [] })} />
       {lesson.purpose === 'exam' && <ol className="review">{asked.map((s) => { const k = known[s.question!.id!]; return <li key={s.id}><Text>{s.question!.ask}</Text><p className="quiet-text">{k ? { right: 'Right', partly: 'Partly right', wrong: 'Wrong', ungraded: 'With your teacher' }[k.result] : 'Not answered'}</p>{k?.result !== 'right' && <Text className="truth-line">{s.question!.because}</Text>}</li> })}</ol>}
       {lesson.purpose !== 'exam' && <>{part('You can do this alone', alone)}{part('Comes back soon', again)}{part('With your teacher', sent)}</>}
       {copy ? <p className="copy">Say this in the chat: {copy}</p> : <div className="foot"><span /><button className="main" onClick={next}>What next?</button></div>}

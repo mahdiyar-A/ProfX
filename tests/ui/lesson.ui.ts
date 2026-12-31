@@ -251,3 +251,57 @@ for (const name of [...Object.keys(LESSONS), 'files']) {
     expect(violations.map((v) => `${v.id}: ${v.nodes.slice(0, 2).map((n) => n.html.slice(0, 160)).join(' | ')}`)).toEqual([])
   })
 }
+
+test('draws the curve they expect first, then the real one over it', async ({ page }) => {
+  const app = await open(page, 'cooling')
+  await expect(app.getByText('Real coffee')).toHaveCount(0)
+  await expect(app.getByRole('slider', { name: /How fast heat/ })).toHaveCount(0)
+  // Typed the way people type: the name stands upright, and no star is left in the formula.
+  await expect(app.locator('.formula')).not.toContainText('*')
+  await expect(app.locator('.formula mi, .formula mo').filter({ hasText: /^exp$/ })).toHaveCount(1)
+  const pad = app.locator('.hand-pad')
+  const box = (await pad.boundingBox())!
+  await page.mouse.move(box.x + 10, box.y + box.height * 0.12)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.45, { steps: 6 })
+  await expect(button(app, 'Show the real one')).toBeDisabled()
+  await page.mouse.move(box.x + box.width - 8, box.y + box.height * 0.8, { steps: 6 })
+  await page.mouse.up()
+  await button(app, 'Show the real one').click()
+  await expect(app.locator('.told')).toContainText('you drew')
+  await expect(app.getByText('Real coffee')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => JSON.stringify((window as any).chat))).toContain('drew the curve they expected')
+  // The mark for the keyboard sits on the handle, never as a box around the words.
+  const slider = app.getByRole('slider', { name: /How fast heat/ })
+  await slider.focus()
+  await page.keyboard.press('ArrowRight')
+  expect(await slider.evaluate((e) => getComputedStyle(e).outlineStyle)).toBe('none')
+  await button(app, 'Continue').click()
+  await expect(app.getByText('When does the coffee lose')).toBeVisible()
+})
+
+test('a curve can be drawn with the keyboard alone', async ({ page }) => {
+  const app = await open(page, 'cooling')
+  const pad = app.locator('.hand-pad')
+  await pad.focus()
+  for (let i = 0; i < 24; i++) { await page.keyboard.press('ArrowRight'); if (i < 14) await page.keyboard.press('ArrowDown') }
+  await expect(pad).toHaveAttribute('aria-valuetext', /at Minutes 60/)
+  await button(app, 'Show the real one').click()
+  await expect(app.locator('.told')).toBeVisible()
+  expect((await new AxeBuilder({ page }).include('iframe').analyze()).violations).toEqual([])
+})
+
+test('two misses lead back to the idea underneath, and the end sets sureness against the result', async ({ page }) => {
+  const app = await open(page, 'roots')
+  await app.getByRole('textbox').fill('1')
+  await button(app, 'Certain').click()
+  await expect(app.locator('.root')).toHaveCount(0)
+  await button(app, 'Continue').click()
+  await app.getByRole('textbox').fill('9')
+  await button(app, 'Fairly sure').click()
+  await expect(app.locator('.root')).toContainText('Limits')
+  await button(app, 'Go there first').click()
+  expect((await messages(page)).join()).toContain('Check me on Limits first.')
+  await button(app, 'Continue').click()
+  await expect(app.locator('.sureness')).toContainText('You were certain about one that was not right')
+})

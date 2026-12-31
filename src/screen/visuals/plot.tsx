@@ -1,8 +1,10 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { VisualOf } from '../../shared/lesson.ts'
 import { formula } from '../../shared/math.ts'
+import { tell } from '../host.ts'
 import { Goal, niceStep, Slider, useGoal, useWidth, type VisualProps } from '../parts.tsx'
-import { Formula, number } from '../text.tsx'
+import { Formula, number, rich, Text } from '../text.tsx'
+import { Hand, useHand } from './hand.tsx'
 
 type Values = Record<string, number>
 const SAMPLES = 160
@@ -20,7 +22,9 @@ export function Plot({ v, cue, onDone }: VisualProps<VisualOf<'plot'>>) {
 
   const curves = useMemo(() => v.curves.map((c) => ({ ...c, f: formula(c.expr) })), [v])
   const [low, high] = useMemo(() => yRange(v, curves.map((c) => c.f)), [v, curves])
-  const reached = useGoal(!!v.goal && formula(v.goal.when).at(now) === 1, onDone)
+  const hand = useHand()
+  const hidden = !!v.draw && !hand.shown
+  const reached = useGoal(!!v.goal && !hidden && formula(v.goal.when).at(now) === 1, onDone)
 
   const height = Math.round(Math.min(300, Math.max(200, width * 0.52)))
   const yTicks = ticks(low, high, 4)
@@ -42,6 +46,18 @@ export function Plot({ v, cue, onDone }: VisualProps<VisualOf<'plot'>>) {
     return d
   }
   const at = (e: string) => formula(e).at(now)
+  const real = (x: number) => curves[0]!.f.at({ ...start, [v.x.name]: x })
+  /** Its name stands a third of the way along, on the side away from the student's line. */
+  const third = v.x.min + (v.x.max - v.x.min) / 3
+  /** Where the hand-drawn curve is furthest from the real one. */
+  const furthest = () => hand.drawn.map((y, i) => { const x = v.x.min + ((v.x.max - v.x.min) * i) / (hand.drawn.length - 1); return { x, y, is: real(x), off: Math.abs(y - real(x)) / (high - low) } }).filter((p) => Number.isFinite(p.off)).reduce((a, b) => (b.off > a.off ? b : a))
+  const verdict = () => { const f = furthest(); return f.off < 0.08 ? <b>Very close.</b> : <>{v.x.label} {number(f.x)}: <span className="mine">you drew {number(f.y)}</span>. It is <b className="truth">{number(f.is)}</b>.</> }
+  const reveal = () => {
+    const f = furthest()
+    hand.show()
+    if (!v.goal) onDone()
+    tell(`On the ProfX screen the student drew the curve they expected for "${v.draw!.ask}": from ${number(hand.drawn[0]!)} through ${number(hand.drawn[Math.floor(hand.drawn.length / 2)]!)} to ${number(hand.drawn.at(-1)!)}. The real one goes from ${number(real(v.x.min))} through ${number(real((v.x.min + v.x.max) / 2))} to ${number(real(v.x.max))}. ${f.off < 0.08 ? 'Very close.' : `Furthest apart at ${number(f.x)}: they drew ${number(f.y)}, it is ${number(f.is)}.`}`)
+  }
   const moves = (names: string[]) => names.some((n) => n !== v.x.name)
   const shade = v.shade && (() => {
     const from = Math.max(v.x.min, Math.min(at(v.shade.from), at(v.shade.to)))
@@ -56,8 +72,9 @@ export function Plot({ v, cue, onDone }: VisualProps<VisualOf<'plot'>>) {
 
   return (
     <div ref={ref} className="plot">
-      {v.equation && <Formula tex={v.equation} block />}
-      <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label={summary}>
+      {v.equation && <Formula tex={v.equation} block typed />}
+      {v.draw && <Text className="ask-small">{v.draw.ask}</Text>}
+      <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role={hidden ? 'group' : 'img'} aria-label={hidden ? `Empty graph of ${v.y.label} against ${v.x.label}` : summary}>
         <clipPath id={clip}><rect x={box.l} y={box.t - 4} width={box.r - box.l} height={box.b - box.t + 4} /></clipPath>
         {yTicks.map((t) => <g key={t}><line className="grid" x1={box.l} x2={box.r} y1={py(t)} y2={py(t)} /><text className="tick" x={box.l - 6} y={py(t) + 4} textAnchor="end">{number(t)}</text></g>)}
         {ticks(v.x.min, v.x.max, width < 420 ? 4 : 6).map((t) => <text key={t} className="tick" x={px(t)} y={box.b + 16} textAnchor="middle">{number(t)}</text>)}
@@ -65,21 +82,27 @@ export function Plot({ v, cue, onDone }: VisualProps<VisualOf<'plot'>>) {
         <text className="axis-name" x={(box.l + box.r) / 2} y={height - 6} textAnchor="middle">{v.x.label}</text>
         <text className="axis-name" x={2} y={12}>{v.y.label}</text>
         <g clipPath={`url(#${clip})`}>
-          {shade && <path className="shade" d={shade} />}
+          {!hidden && shade && <path className="shade" d={shade} />}
           {before && curves.filter((c) => moves(c.f.names)).map((c, i) => <path key={i} className="curve was" d={line(c.f, before)} />)}
-          {curves.map((c, i) => <path key={i} className={moves(c.f.names) ? 'curve mine' : 'curve'} strokeDasharray={DASHES[i]} d={line(c.f, now)} />)}
+          {!hidden && curves.map((c, i) => <path key={i} className={v.draw ? (i ? 'curve' : 'curve real') : moves(c.f.names) ? 'curve mine' : 'curve'} {...(v.draw && !i && { pathLength: 1 })} strokeDasharray={DASHES[i]} d={line(c.f, now)} />)}
         </g>
-        {labels.map((l, i) => <text key={i} className={moves(l.c.f.names) ? 'curve-name mine' : 'curve-name'} x={box.r} y={l.y - spill} textAnchor="end">{l.c.label}</text>)}
-        {v.points.map((p, i) => {
+        {v.draw && <Hand hand={hand} box={box} low={low} high={high} x={v.x} yLabel={v.y.label} ask={v.draw.ask} start={curves[0]!.f.at({ ...start, [v.x.name]: v.x.min })} />}
+        {!hidden && labels.map((l, i) => <text key={i} className={v.draw && l.c === curves[0] ? 'curve-name real' : moves(l.c.f.names) ? 'curve-name mine' : 'curve-name'} {...(v.draw && l.c === curves[0] ? { x: px(third), y: clamp(py(real(third)) + (hand.drawn[8]! > real(third) ? 22 : -12), box.t + 13, box.b - 4), textAnchor: 'middle' } : { x: box.r, y: l.y - spill, textAnchor: 'end' })}>{l.c.label}</text>)}
+        {!hidden && v.points.map((p, i) => {
           const [x, y] = [px(at(p.x)), py(at(p.y))]
           if (!(x >= box.l - 1 && x <= box.r + 1 && y >= box.t - 6 && y <= box.b + 1)) return null
           return <g key={i}><circle className="point" cx={x} cy={y} r={5} /><text className="point-name" x={x > width * 0.65 ? x - 9 : x + 9} y={y + (y < 60 ? 18 : -9)} textAnchor={x > width * 0.65 ? 'end' : 'start'}>{p.label}</text></g>
         })}
       </svg>
+      {v.draw && <div className="frames">{hidden
+        ? <div className="stepper"><button className="quiet" onClick={hand.clear} disabled={!hand.drawn.length}>Start over</button><button className="main" disabled={!hand.whole} onClick={reveal}>Show the real one</button></div>
+        : <p className="told" aria-live="polite">{verdict()} {rich(v.draw.because)}</p>}</div>}
+      {hidden ? null : <>
       {v.shade && <p className="key"><i className="swatch" />{v.shade.label}</p>}
       <Readouts items={v.readouts.map((r) => ({ label: r.label, value: number(at(r.expr), r.unit), was: before && number(formula(r.expr).at(before), r.unit) }))} />
       {v.controls.map((c) => <Slider key={c.name} {...c} value={now[c.name]!} onStart={() => setBefore(now)} onChange={(n) => setNow((s) => ({ ...s, [c.name]: n }))} />)}
       {v.goal && <Goal {...v.goal} reached={reached} />}
+      </>}
     </div>
   )
 }

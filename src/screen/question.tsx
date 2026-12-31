@@ -8,7 +8,7 @@ import { rich, Text } from './text.tsx'
 export type Confidence = 1 | 2 | 3
 export type Try = { attempt: string; question: string; response: unknown; confidence?: Confidence; hints: number; helped: boolean; result: Result }
 /** What is known about a question, from this visit or an earlier one. */
-export type Known = { result: Result; helped: boolean; over: boolean; waiting?: boolean; unsent?: boolean; /** What they answered last. */ given?: unknown }
+export type Known = { result: Result; helped: boolean; over: boolean; waiting?: boolean; unsent?: boolean; confidence?: Confidence; /** What they answered last. */ given?: unknown }
 
 const SURE: [Confidence, string][] = [[1, 'Guessing'], [2, 'Fairly sure'], [3, 'Certain']]
 const TITLE = { right: 'Right.', partly: 'Partly right.', wrong: 'Not yet.', ungraded: '' }
