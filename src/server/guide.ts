@@ -8,7 +8,7 @@ export const VISUALS: Record<Visual['type'], { use: string; example: object }> =
   },
   steps: {
     use: 'Anything that happens in stages, or a structure something travels through. layout: flow (left to right), down, layers (stacked), ring (cycle). `carry` shows what the traveller holds. Token "You" puts the student inside it.',
-    example: { type: 'steps', layout: 'layers', token: 'You', parts: [{ id: 'app', label: 'Application' }, { id: 'tcp', label: 'Transport' }, { id: 'ip', label: 'Network' }], arrows: [], frames: [{ say: 'You start as a message.', at: 'app', carry: ['Message'] }, { say: 'TCP wraps you and adds port numbers.', at: 'tcp', carry: ['TCP', 'Message'], guess: { ask: 'What does TCP add to you?', options: ['Port numbers', 'An IP address'], right: 0, because: 'Ports pick the program. Addresses come one layer down.' } }, { say: 'IP adds the addresses.', at: 'ip', carry: ['IP', 'TCP', 'Message'] }] },
+    example: { type: 'steps', layout: 'layers', token: 'You', parts: [{ id: 'app', label: 'Application' }, { id: 'tcp', label: 'Transport' }, { id: 'ip', label: 'Network' }], arrows: [{ from: 'app', to: 'tcp' }, { from: 'tcp', to: 'ip' }], frames: [{ say: 'You start as a message.', at: 'app', carry: ['Message'] }, { say: 'TCP wraps you and adds port numbers.', at: 'tcp', carry: ['TCP', 'Message'], guess: { ask: 'What does TCP add to you?', options: ['Port numbers', 'An IP address'], right: 0, because: 'Ports pick the program. Addresses come one layer down.' } }, { say: 'IP adds the addresses.', at: 'ip', carry: ['IP', 'TCP', 'Message'] }] },
   },
   cells: {
     use: 'An algorithm working on a list. Positions count from 0. `done` marks finished cells, `pointers` names positions.',
