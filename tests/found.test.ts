@@ -120,6 +120,39 @@ describe('the next move', () => {
   })
 })
 
+describe('after answers', () => {
+  const q = (idea: string, ask: string) => ({ kind: 'check', say: 'x', question: { ...choice(ask), idea } })
+  const setup = async (purpose: string) => {
+    const room = await Room.open(sqliteStore(':memory:'), undefined)
+    const { lesson } = await teach(room, { purpose, ideas: ['Oxygen', 'Light'], steps: [q('Oxygen', 'Where from?'), q('Light', 'Where to?'), q('Light', 'And now?')] })
+    // The first was certain and wrong, the rest right.
+    for (const [i, s] of lesson.steps.entries()) await room.answer(lesson.id, { ...attempt(`attempt-${i}`, s.question!.id!, i ? 0 : 1), confidence: i ? 2 : 3 })
+    return { room, lesson: lesson.id }
+  }
+  it('says how a quiz went and starts with the mistake they were sure of', async () => {
+    const { room, lesson } = await setup('quiz')
+    const move = await room.next({ intent: 'quiz', lesson, topic: 'photosynthesis' })
+    expect(move).toMatchObject({ kind: 'debrief', idea: 'oxygen' })
+    expect(move.how).toMatch(/2 of 3 right.*Where from\?.*certain/s)
+    expect((await room.next({ intent: 'teach', lesson })).kind).toBe('correct_belief')
+  })
+  it('goes on from the open mistake in a lesson instead of starting over', async () => {
+    const { room, lesson } = await setup('teach')
+    expect(await room.next({ intent: 'teach', lesson, topic: 'how plants work' })).toMatchObject({ kind: 'correct_belief', idea: 'oxygen' })
+  })
+  it('lets the student move on', async () => {
+    const { room, lesson } = await setup('teach')
+    expect((await room.next({ intent: 'teach', lesson, topic: 'volcanoes', noticed: ['changed_topic'] })).kind).not.toBe('correct_belief')
+  })
+  it('names files the plan does not cover', async () => {
+    const room = await Room.open(sqliteStore(':memory:'), undefined)
+    await room.saveFile(file('one.pdf', 'Loss means the queue is full'), 'C', false)
+    await room.saveFile(file('two.pdf', 'Routing finds a path'), 'C', false)
+    await room.saveIdeas([{ name: 'Loss', also: [], kind: 'concept', gist: 'g', needs: [], quotes: [{ file: 'one.pdf', page: 1, text: 'Loss means the queue is full' }], mistakes: [] }], 'C')
+    expect(await room.unread('C')).toEqual(['two.pdf'])
+  })
+})
+
 describe('marking', () => {
   const number = (value: string, response: string) => score({ answer: { type: 'number', value, traps: [] } }, response).result
   const blank = (accept: string, response: string) => score({ answer: { type: 'blank', accept: [accept] } }, response).result

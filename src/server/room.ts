@@ -52,6 +52,10 @@ function kindOf(steps: unknown[]): IdeaKind | undefined {
   return undefined
 }
 
+/** Sure and wrong costs the student most, because nothing makes them look again. */
+const cost = (a: Attempt) => (a.result === 'right' ? 0 : a.result === 'partly' ? 1 : a.confidence === 3 ? 3 : 2)
+const describe = (lesson: Lesson, a: Attempt) => `"${lesson.steps.flatMap((s) => [s.question, s.rescue?.question]).find((q) => q?.id === a.question)?.ask.slice(0, 160) ?? a.idea}"${a.mistake ? ` (they believe: ${a.mistake})` : ''}${a.confidence === 3 ? ', which they were certain about' : ''}`
+
 export class Room {
   readonly store: Store
   readonly owner: string
@@ -236,6 +240,13 @@ export class Room {
     return { ideas: merged.ideas.filter((i) => i.courses.includes(course)), notes: merged.notes }
   }
 
+  /** Files no idea on the map points at, so a plan never looks complete when it is not. */
+  async unread(course?: string): Promise<string[]> {
+    const [files, ideas] = await Promise.all([this.files(), this.ideas(course)])
+    const used = new Set(ideas.flatMap((i) => i.quotes.map((q) => q.file)))
+    return files.filter((f) => (!course || f.course === course) && f.pageCount > 0 && !used.has(f.name)).map((f) => f.name)
+  }
+
   async progress(course?: string): Promise<StateLine[]> {
     const [ideas, attempts] = await Promise.all([this.ideas(course), this.attempts()])
     return ideas.map((i) => ({ id: i.id, name: i.name, ...stateOf(attempts.filter((a) => a.idea === i.id), this.now()) }))
@@ -243,18 +254,28 @@ export class Room {
 
   // -------------------------------------------------------------- the next move
 
-  async next(ask: { intent: Intent; noticed?: SituationName[]; graded?: Situation['graded']; minutes?: number; topic?: string; idea?: string; course?: string; hasMaterial?: boolean; justAnswered?: boolean; kind?: IdeaKind; repeat?: boolean }): Promise<Move> {
+  async next(ask: { intent: Intent; noticed?: SituationName[]; graded?: Situation['graded']; minutes?: number; topic?: string; idea?: string; course?: string; hasMaterial?: boolean; justAnswered?: boolean; lesson?: string; kind?: IdeaKind; repeat?: boolean }): Promise<Move> {
     const [student, ideas, attempts, files] = await Promise.all([this.student(), this.ideas(ask.course), this.attempts(), this.files()])
     const wanted = ask.idea ?? ask.topic
     const key = wanted ? keyOf(wanted) : ''
-    const focus = key ? ideas.find((i) => i.id === key || [i.name, ...i.also].some((n) => keyOf(n) === key)) : undefined
+    const asked = key ? ideas.find((i) => i.id === key || [i.name, ...i.also].some((n) => keyOf(n) === key)) : undefined
+    // With a lesson in hand, the answers in it say what comes next, unless the student moved on to something else.
+    const said = ask.lesson ? (await this.lesson(ask.lesson)).lesson : undefined
+    const answers = said && ['teach', 'unstick', 'resume', 'catchup', 'quiz', 'exam', 'unclear'].includes(ask.intent) && !ask.noticed?.includes('changed_topic') && (!asked || said.ideas.some((i) => i.id === asked.id))
+      ? [...new Map(attempts.filter((a) => a.lesson === said.id).map((a) => [a.question, a])).values()] : []
+    const worst = [...answers].sort((a, b) => cost(b) - cost(a))[0]
+    // An idea is still open when the last answer on it was wrong, even if another idea went well afterwards.
+    const open = answers.filter((a) => a.result !== 'right' && answers.findLast((b) => b.idea === a.idea) === a).sort((a, b) => cost(b) - cost(a))[0]
+    const quizzed = said && ['quiz', 'exam'].includes(said.purpose) && answers.length ? { right: answers.filter((a) => a.result === 'right').length, of: answers.length, ...(worst && cost(worst) && { fix: describe(said, worst) }) } : undefined
+    const answered = (quizzed && worst && cost(worst) ? worst : open) ?? answers.at(-1)
+    const focus = (answered && ideas.find((i) => i.id === answered.idea)) ?? asked
     // A topic that is not on the map yet is new, however full the map is. For a whole course the topic only describes the request.
     const whole = !!ask.course && ['catchup', 'exam', 'map', 'resume', 'cheatsheet'].includes(ask.intent)
     const about = wanted && !whole && !focus && keyOf(wanted) !== keyOf(ask.course ?? '') && !files.some((f) => keyOf(f.course) === key || keyOf(f.name.replace(/\.[^.]+$/, '')) === key) ? [] : ideas
     const noticed = [...new Set([...(ask.noticed ?? []), ...((student.profile.access ?? []) as SituationName[])])]
     const move = decide({
       now: this.now(), intent: ask.intent, noticed, graded: ask.graded ?? 'unknown', hasMaterial: !!ask.hasMaterial || files.length > 0,
-      ideas: about, attempts, recent: student.recent, level: student.profile.level ?? (attempts.length ? 'some' : 'beginner'), justAnswered: !!ask.justAnswered,
+      ideas: about, attempts, recent: student.recent, level: student.profile.level ?? (attempts.length ? 'some' : 'beginner'), justAnswered: !!ask.justAnswered || (!!answered && focus?.id === answered.idea), ...(quizzed && { quizzed }),
       ...(ask.minutes !== undefined && { minutes: ask.minutes }), ...(student.profile.deadline && { deadline: student.profile.deadline }),
       ...(focus && { focus }), ...(ask.topic && { topic: ask.topic }), ...(ask.kind && { kind: ask.kind }),
     })

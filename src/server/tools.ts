@@ -115,7 +115,7 @@ export function buildServer(setup: Setup): McpServer {
 
   server.registerTool('next_step', {
     title: 'Decide the next teaching step',
-    description: 'Call this first when someone wants to learn, understand, practise, revise, catch up or get unstuck, and again whenever you are unsure what to do next. It knows what the student has shown, picks the next teaching move with the reason, and returns the exact lesson format to use. Pass `lesson` to see how the student did in a lesson.',
+    description: 'Call this first when someone wants to learn, understand, practise, revise, catch up or get unstuck, and again after their answers or when you are unsure what to do next. It knows what the student has shown, picks the next teaching move with the reason, and returns the exact lesson format to use. With an open lesson always pass `lesson`: the move then follows from how they answered.',
     inputSchema: z.object({
       student,
       intent: z.enum(INTENTS).describe('answer: a quick question. teach, brief (short version), quiz, show (one visual), map, resume, unstick, assignment, exam, catchup, teachback, notes, cheatsheet. unclear: you cannot tell'),
@@ -139,7 +139,7 @@ export function buildServer(setup: Setup): McpServer {
     const room = await open(a.student)
     const profile = a.about ? await room.learnAbout(a.about) : (await room.student()).profile
     const report = a.lesson ? await room.report(a.lesson) : []
-    const move = await room.next({ intent: a.intent, noticed: a.noticed, graded: a.graded, hasMaterial: a.has_material, justAnswered: false, ...(a.minutes && { minutes: a.minutes }), ...(a.topic && { topic: a.topic }), ...(a.idea && { idea: a.idea }), ...(a.course && { course: a.course }), ...(a.kind && { kind: a.kind }) })
+    const move = await room.next({ intent: a.intent, noticed: a.noticed, graded: a.graded, hasMaterial: a.has_material, ...(a.lesson && { lesson: a.lesson }), ...(a.minutes && { minutes: a.minutes }), ...(a.topic && { topic: a.topic }), ...(a.idea && { idea: a.idea }), ...(a.course && { course: a.course }), ...(a.kind && { kind: a.kind }) })
     const [progress, files, current, weak] = await Promise.all([room.progress(a.course), room.files(), room.student(), room.weakSpots(a.course)])
     const shown = progress.filter((p) => p.level === 'practised' || p.level === 'proven').map((p) => p.name)
     const plan = ['catchup', 'exam', 'resume', 'teach', 'map'].includes(a.intent) && progress.length > 1 ? await room.plan(a.course, a.minutes) : undefined
@@ -151,6 +151,7 @@ export function buildServer(setup: Setup): McpServer {
     const visuals: readonly Visual['type'][] = move.visuals.length || !seeing ? move.visuals.slice(0, 3) : !kind && move.steps.length && !move.steps.every((s) => s === 'check' || s === 'try') ? ANY_VISUAL : []
     const questions = ['quiz', 'exam'].includes(move.kind) ? ALL_ANSWERS : kind ? WAYS[kind].questions : (['choice', 'number', 'blank', 'explain'] as const)
     // Reading and outlining come first, so there is no lesson to write yet.
+    const unread = ['catchup', 'exam', 'cheatsheet', 'map'].includes(a.intent) && progress.length ? await room.unread(a.course) : []
     const planned = move.kind === 'map' && !move.visuals.length
     return text([
       !setup.local && `student: ${room.code}${a.student ? '' : '  (new. Pass it in every ProfX call. Tell the student once: "Save this code to pick up where you left off in another chat.")'}`,
@@ -164,6 +165,7 @@ export function buildServer(setup: Setup): McpServer {
       weak.sureButWrong.length && `Sure but wrong: ${weak.sureButWrong.slice(0, 5).join(', ')}`,
       plan?.path.length && `Path (about ${plan.minutes}${a.minutes ? ` of the ${a.minutes}` : ''} min): ${plan.path.slice(0, 15).join(' → ')}${plan.leftOut.length ? `. Left out: ${plan.leftOut.slice(0, 8).map((l) => `${l.idea} (${l.why})`).join(', ')}` : ''}${a.minutes && a.minutes - plan.minutes > 30 ? '. Give the rest of the time to practice questions, their mistakes and a break' : ''}`,
       files.length && `Saved files: ${files.slice(0, 20).map((f) => f.name).join(', ')}${files.length > 20 ? ` and ${files.length - 20} more` : ''}. Read them with read_material.`,
+      unread.length && `Nothing on the map yet from: ${unread.slice(0, 12).join(', ')}${unread.length > 12 ? ` and ${unread.length - 12} more` : ''}. If the test covers these, read them and add their ideas with save_ideas, or tell the student the plan leaves them out.`,
       a.has_material && !files.length && 'To quote and highlight their pages, get the file into ProfX: add_files, or add_text with the words you can read. For one short page you can also just teach it.',
       a.lesson && (report.length ? `In that lesson:\n${list(report)}` : 'In that lesson: nothing answered yet.'),
       a.intent === 'resume' && current.current && !a.lesson && `Last lesson: ${current.current}. Reopen it with show.`,

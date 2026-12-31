@@ -52,7 +52,7 @@ export const SITUATIONS = {
   just_answer: { do: 'It is not graded, so give the answer first, one line on why, then offer a similar one to try.', never: 'Lecture them about learning.' },
   live_test: { do: 'Say you cannot help during a test. Offer to go through it afterwards.', never: 'Give a hint.' },
   check_my_work: { do: 'Find the first mistake, point at the line, and let them repair it.', never: 'Rewrite the whole thing.' },
-  write_it_for_me: { do: 'Ask for their main point, then help them order their own ideas.', never: 'Write text they could hand in.' },
+  write_it_for_me: { do: 'For writing: ask for their main point, then help them order their own ideas. For a problem or proof: work a similar one, then they do the first line of theirs.', never: 'Write text they could hand in.' },
   impossible_goal: { do: 'Say plainly what fits in the time and start on the most valuable part.', never: 'Promise full coverage.' },
   predict_exam: { do: 'Rank topics by evidence from their files and say how sure that is.', never: 'Say what will be on the exam.' },
   // material
