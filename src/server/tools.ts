@@ -7,6 +7,7 @@ import type { ReadFile } from '../shared/material.ts'
 import { readFile } from '../shared/read-file.ts'
 import { INTENTS, type Move } from './brain.ts'
 import { ANSWERS, format, VISUALS } from './guide.ts'
+import { FindingInput } from './findings.ts'
 import { IdeaInput, keyOf } from './ideas.ts'
 import { newId, Problem, Room, type SavedLesson } from './room.ts'
 import type { Store } from './store.ts'
@@ -178,6 +179,10 @@ export function buildServer(setup: Setup): McpServer {
     const answered = new Set((await room.attempts()).map((x) => x.question))
     const unanswered = steps?.length ? steps.filter((s) => s.question && !answered.has(s.question.id!)).length : undefined
     const planned = move.kind === 'map' && !move.visuals.length
+    const stopped = move.kind === 'stop_teaching' || move.kind === 'decline'
+    // Said once at the start. In a lesson that is going on it is a few messages up.
+    const exam = a.course && ['exam', 'catchup', 'cheatsheet'].includes(a.intent) && !stopped && !again ? await room.exam(a.course) : []
+    const sheet = move.kind === 'cheat_sheet' ? await room.sheet(a.course) : []
     return text([
       !setup.local && `student: ${room.code}${a.student ? '' : '  (new. Pass it in every ProfX call. Tell the student once: "Save this code to pick up where you left off in another chat.")'}`,
       moveText(move, focus?.name, ['quiz', 'exam', 'cheat_sheet'].includes(move.kind) ? false : unanswered),
@@ -192,6 +197,9 @@ export function buildServer(setup: Setup): McpServer {
       weak.sure.of > 2 && `When they say certain, they are right ${weak.sure.right} of ${weak.sure.of} times.`,
       weak.sureButWrong.length && `Sure but wrong: ${weak.sureButWrong.slice(0, 5).join(', ')}`,
       plan?.path.length && `Path (about ${plan.minutes}${plan.have ? ` of about ${plan.have}` : ''} min): ${plan.path.slice(0, 15).join(' → ')}${plan.leftOut.length ? `. Left out: ${plan.leftOut.slice(0, 8).map((l) => `${l.idea} (${l.why})`).join(', ')}` : ''}${plan.have && plan.have - plan.minutes > 30 ? '. Give the rest of the time to practice questions, their mistakes and a break' : ''}`,
+      plan?.today && !stopped && `Today: ${plan.today.map((n) => (shown.includes(n) ? `${n} (quick review)` : n)).join(', ')}`,
+      ...exam,
+      sheet.length && `Worth its space, best first: ${sheet.map((i) => { const more = [i.solid && 'solid', i.neededBy.length && `keep: needed by ${i.neededBy.slice(0, 3).join(' and ')}`].filter(Boolean).join('; '); return i.name + (more && ` (${more})`) }).join(', ')}`,
       files.length && `Saved files: ${files.slice(0, 20).map((f) => f.name).join(', ')}${files.length > 20 ? ` and ${files.length - 20} more` : ''}. Read them with read_material.`,
       unread.length && `Nothing on the map yet from: ${unread.slice(0, 12).join(', ')}${unread.length > 12 ? ` and ${unread.length - 12} more` : ''}. If the test covers these, read them and add their ideas with save_ideas, or tell the student the plan leaves them out.`,
       a.has_material && !files.length && 'To quote and highlight their pages, get the file into ProfX: add_files, or add_text with the words you can read. For one short page you can also just teach it.',
@@ -304,6 +312,26 @@ export function buildServer(setup: Setup): McpServer {
       conflicts.length && `Files disagree on: ${conflicts.map((i) => `${i.name}: ${i.conflict}`).join('; ')}`,
       notes.length && `Please check:\n${list(notes.slice(0, 12))}`,
       'Show it with show (what: "map"), or start teaching the first idea.',
+    ].filter(Boolean).join('\n'))
+  }))
+
+  server.registerTool('save_findings', {
+    title: 'Save what is known about the exam',
+    description: 'Saves what a search, a saved file or the student told about how an exam is set: likely topics and its form. It moves what comes first and never removes an idea. Call it after every search, also when nothing was found. Only public pages and only how someone teaches and tests, nothing personal. Never anything from an exam that has not been given yet.',
+    inputSchema: z.object({
+      student, course: course.unwrap().describe('The same course name as in next_step'),
+      searched: z.boolean().describe('True once you did the search, also when it found nothing. False for a hint from the student. False with no findings: they do not want a search'),
+      findings: z.array(FindingInput).max(20),
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  }, (given) => safely(async () => {
+    const room = await need(given.student)
+    const { course: about, searched, findings } = await named(room, given)
+    const { saved, notes } = await room.saveFindings(about, searched, findings)
+    return text([
+      saved ? `Saved ${saved} finding${saved === 1 ? '' : 's'} for "${about}".` : findings.length ? 'Nothing was saved.' : `Noted for "${about}", so nobody searches again.`,
+      notes.length && `Please check:\n${list(notes)}`,
+      'next_step now uses it.',
     ].filter(Boolean).join('\n'))
   }))
 

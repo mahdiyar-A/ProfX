@@ -1,7 +1,7 @@
 /** Keeps JSON records per student. SQLite on a computer, Postgres when hosted; both behave the same. */
 import { DatabaseSync } from 'node:sqlite'
 
-export type Kind = 'student' | 'file' | 'pages' | 'image' | 'idea' | 'lesson' | 'attempt' | 'note' | 'link'
+export type Kind = 'student' | 'file' | 'pages' | 'image' | 'idea' | 'lesson' | 'attempt' | 'note' | 'findings' | 'link'
 export type Doc<T> = { id: string; value: T; rev: number }
 
 export interface Store {
