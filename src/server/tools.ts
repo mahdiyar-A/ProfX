@@ -30,7 +30,7 @@ export const INSTRUCTIONS = `ProfX turns this chat into a teacher. You are the t
 
 When someone wants to learn, understand, practise, revise or get unstuck, call next_step first. It tells you what to do now, why, and which lesson parts to use. Then follow it.
 - A quick factual question needs no tools. Just answer it.
-- Teach with the board (teach) when seeing, trying or being tested helps. In the chat, answer what they asked in under 90 words. Say each thing in one place, the chat or the board, and ask one question at a time.
+- Teach with the board (teach) when seeing, trying or being tested helps. In the chat, answer what they asked in under 120 words. Say each thing in one place, the chat or the board, and ask one question at a time.
 - You speak first: after a wrong answer, act on it without waiting to be asked.
 - Never say a student knows something because they said so. Only answers without help count, and the tools keep that record.
 - Never solve work they hand in for marks. Teach the same idea on a similar problem, then they do theirs.
@@ -70,10 +70,10 @@ const list = (items: readonly string[]) => items.map((i) => `- ${i}`).join('\n')
 
 /** The commonest way to lose a student is too much at once, and saying it both here and there. */
 const size = (open: number | undefined) => open === undefined
-  ? 'Size: 2 to 4 short steps on the board (40 words of `say` at most) and under 90 words beside it in the chat. Say each thing in one place only: what they see and try on the board, the answer to what they asked in the chat.'
+  ? 'Size: 2 to 4 short steps on the board (40 words of `say` at most) and under 120 words beside it in the chat. Say each thing in one place only: the whole answer to what they asked in the chat, what they see and try on the board. Draw their own problem, sentence or example, not a new one.'
   : open >= 2
     ? `Size: ${open} questions on the board still wait for an answer, so add none. Answer in the chat in under 120 words, or put a better step in place of a waiting one with \`replace\`.`
-    : 'Size: under 120 words in the chat, one question at a time, and at most one new step on the board, only for what has to be seen or tried. Never the same thing in both.'
+    : 'Size: under 120 words in the chat, one question at a time, and at most one new step on the board, only for what has to be seen or tried. Never the same thing in both. Look back once: if they gave you several things, or you promised one for later, say in a line what is still open and take it next.'
 
 function moveText(move: Move, about = move.idea, waiting?: number | false): string {
   return [
@@ -159,6 +159,7 @@ export function buildServer(setup: Setup): McpServer {
     const shown = progress.filter((p) => p.level === 'practised' || p.level === 'proven').map((p) => p.name)
     const plan = ['catchup', 'exam', 'resume', 'teach', 'map'].includes(a.intent) && progress.length > 1 ? await room.plan(a.course) : undefined
     const unfinished = a.intent === 'resume' ? await room.unfinished(a.course) : []
+    const time = room.time(current, a.course)
     const quiet = QUIET.includes(move.kind)
     const focus = (await room.ideas()).find((i) => i.id === move.idea)
     const kind = a.kind ?? focus?.kind
@@ -182,6 +183,7 @@ export function buildServer(setup: Setup): McpServer {
       moveText(move, focus?.name, ['quiz', 'exam', 'cheat_sheet'].includes(move.kind) ? false : unanswered),
       focus?.mistakes.length && `Mistakes people make here: ${focus.mistakes.map((m) => `"${m.wrong}" (really: ${m.fix})`).join('; ')}`,
       focus?.quotes.length && `In their files: ${focus.quotes.slice(0, 4).map((q) => `${q.file} p.${q.page} "${q.text.slice(0, 160)}"`).join('; ')}`,
+      time.deadline && `Deadline: ${time.deadline}`,
       Object.keys(profile).length && `About the student: ${JSON.stringify(profile)}`,
       shown.length && `Shown without help: ${shown.slice(0, 20).join(', ')}`,
       a.intent === 'cheatsheet' && weak.shaky.length && `Not solid yet: ${weak.shaky.slice(0, 12).join(', ')}`,
@@ -195,7 +197,7 @@ export function buildServer(setup: Setup): McpServer {
       a.has_material && !files.length && 'To quote and highlight their pages, get the file into ProfX: add_files, or add_text with the words you can read. For one short page you can also just teach it.',
       a.lesson && (report.length ? `In that lesson:\n${list(report)}` : 'They have not answered on the board. If they talk in the chat, teach there: a full answer to what they said comes first, and what they answer in the chat is saved with grade_answer. Add to the board only what has to be seen or tried.'),
       a.intent === 'resume' && unfinished.length > 0 && `Still open: ${unfinished.map((l) => `"${l.title}"${l.course ? ` in ${l.course}` : ''}, ${l.answered} of ${l.of} answered (lesson ${l.id})`).join('; ')}. Offer to finish it, or go on from there.`,
-      a.intent === 'resume' && current.current && !a.lesson && `Last lesson: ${current.current}. Reopen it with show.`,
+      a.intent === 'resume' && current.current && !a.lesson && (!a.course || (await room.lesson(current.current)).lesson.course === a.course) && `Last lesson: ${current.current}. Reopen it with show.`,
       !quiet && !planned && `\nLESSON FORMAT for teach and change_lesson\n${again ? `As before. Every step needs kind and say, every question needs ask, answer and because.${newest.length ? `\n${format(newest, [], false)}` : ''}` : format(files.length && seeing && !visuals.includes('page') ? [...visuals, 'page'] : visuals, questions)}`,
     ].filter(Boolean).join('\n'))
   }))
@@ -358,7 +360,7 @@ export function buildServer(setup: Setup): McpServer {
     title: 'Mark an answer in their own words',
     description: 'Marks "explain" answers. Say for each required point, in order, whether the answer really covers it. Be strict on meaning and kind about wording. The result and the next move follow from that. Also records any other question they answered in the chat because the screen did not show: pass their words in `answer` and one value in `covered`. For something they worked out in the chat that was never on the board, leave out `question` and send `idea`, `asked` and `answer`: that counts as evidence too.',
     inputSchema: z.object({
-      student, lesson: z.string().min(1).max(40), question: z.string().min(1).max(60).optional(),
+      student, lesson: z.string().min(1).max(40).optional().describe('Leave out if there is no lesson on the board'), question: z.string().min(1).max(60).optional(),
       idea: z.string().max(80).optional().describe('Only without `question`: the saved idea it shows'), asked: z.string().max(300).optional().describe('Only without `question`: what they were working out'), alone: z.boolean().default(false).describe('Only without `question`: true if they did it without your help'),
       covered: z.array(z.boolean()).min(1).max(5), mistake: z.string().max(160).optional().describe('A wrong belief the answer shows, if any'),
       answer: z.string().max(4000).optional().describe('Their words, if they answered in the chat instead of on the screen'),
@@ -367,13 +369,14 @@ export function buildServer(setup: Setup): McpServer {
   }, (a) => safely(async () => {
     const room = await need(a.student)
     if (!a.question && !(a.idea && a.asked && a.answer?.trim())) throw new Problem('Send `question`, or `idea`, `asked` and `answer` for something they worked out in the chat.')
-    const g = !a.question ? await room.note(a.lesson, { idea: a.idea!, asked: a.asked!, answer: a.answer!, covered: a.covered, alone: a.alone, ...(a.mistake && { mistake: a.mistake }) }) : await room.grade(a.lesson, a.question, a.covered, { ...(a.mistake && { mistake: a.mistake }), ...(a.answer && { answer: a.answer }) })
+    if (a.question && !a.lesson) throw new Problem('Send the `lesson` this question is in.')
+    const g = !a.question ? await room.note(a.lesson, { idea: a.idea!, asked: a.asked!, answer: a.answer!, covered: a.covered, alone: a.alone, ...(a.mistake && { mistake: a.mistake }) }) : await room.grade(a.lesson!, a.question, a.covered, { ...(a.mistake && { mistake: a.mistake }), ...(a.answer && { answer: a.answer }) })
     return text([`Recorded as ${g.result}.`, g.missing.length ? `Missing: ${g.missing.join('; ')}` : '', `This idea is now: ${g.state.level}.`, moveText(g.move, undefined, false)].filter(Boolean).join('\n'))
   }))
 
   registerAppTool(server, 'show', {
     title: 'Show the map, progress, notes or a saved lesson',
-    description: 'Opens something that is already saved. map: how a course\'s ideas connect, what matters most and where to start. progress: every idea across all courses and how solid it is. notes: their notebook. lesson: an earlier lesson, by id. For a new visual of one idea, use teach with purpose "show".',
+    description: 'Opens something that is already saved. map: how a course\'s ideas connect, what matters most and where to start. progress: every idea across all courses and how solid it is, with what keeps going wrong. Use it for "what do I still not know?". notes: their notebook. lesson: an earlier lesson, by id. For a new visual of one idea, use teach with purpose "show".',
     inputSchema: z.object({ student, course, what: z.enum(['map', 'progress', 'notes', 'lesson']), lesson: z.string().max(40).optional() }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     _meta: ui(LESSON_SCREEN),
@@ -389,7 +392,10 @@ export function buildServer(setup: Setup): McpServer {
     const lesson = await room.picture(a.what, a.course)
     if (a.what === 'notes') return lessonResult(lesson, lesson.steps.map((s) => `- ${s.say}`))
     const progress = await room.progress(a.what === 'map' ? a.course : undefined)
-    return lessonResult(lesson, progress.slice(0, 40).map((p) => `- ${p.name}: ${p.level}${p.isDue ? ', due for a check' : ''}`))
+    const weak = await room.weakSpots(a.what === 'map' ? a.course : undefined)
+    return lessonResult(lesson, [...progress.slice(0, 40).map((p) => `- ${p.name}: ${p.level}${p.isDue ? ', due for a check' : ''}`),
+      ...(weak.mistakes.length ? [`Wrong beliefs they showed: ${weak.mistakes.map((m) => `"${m.mistake}" (${m.ideas.join(', ')}, ×${m.times})`).join('; ')}`] : []),
+      ...(weak.sureButWrong.length ? [`Sure but wrong: ${weak.sureButWrong.join(', ')}`] : [])])
   }))
 
   server.registerTool('save_note', {

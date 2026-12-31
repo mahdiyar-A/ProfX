@@ -311,7 +311,7 @@ export class Room {
     // Asking for a quiz means a new one, unless a quiz is what is open.
     const testing = ask.intent === 'quiz' || ask.intent === 'exam'
     const isTest = !!said && !said.debriefed && ['quiz', 'exam'].includes(said.purpose)
-    const given = said && (!testing || isTest || rescue({ intent: ask.intent, now: this.now(), ideas, attempts, ...times })) && ['teach', 'unstick', 'assignment', 'resume', 'catchup', 'quiz', 'exam', 'unclear'].includes(ask.intent) && !ask.noticed?.includes('changed_topic') && (!asked || said.ideas.some((i) => i.id === asked.id))
+    const given = said && (!testing || isTest || rescue({ intent: ask.intent, now: this.now(), ideas, attempts, ...times })) && ['teach', 'unstick', 'assignment', 'resume', 'catchup', 'quiz', 'exam', 'unclear'].includes(ask.intent) && !ask.noticed?.includes('changed_topic') && (asked ? said.ideas.some((i) => i.id === asked.id) : !ask.idea)
       ? [...new Map(attempts.filter((a) => a.lesson === said.id).map((a) => [a.question, a])).values()] : []
     // A parked idea stays parked, or the next step would bring it straight back.
     const answers = given.filter((a) => !parked.has(a.idea) && (!asked || parked.has(asked.id) || a.idea === asked.id))
@@ -364,7 +364,7 @@ export class Room {
       ...(access.length && { profile: { ...s.profile, access: [...new Set([...(s.profile.access ?? []), ...access])] } }),
     }))
   }
-  private time(student: Student, course = ''): { minutes?: number; deadline?: string } {
+  time(student: Student, course = ''): { minutes?: number; deadline?: string } {
     const now = Date.parse(this.now())
     // What they said for this course first, then what they said without naming one.
     const said = [student.times?.[course], student.times?.['']].filter((t) => t !== undefined)
@@ -619,16 +619,17 @@ export class Room {
   }
 
   /** Something they worked out in the chat that was never a question on the board. It is evidence too. */
-  async note(lessonId: string, input: { idea: string; asked: string; answer: string; covered: boolean[]; alone: boolean; mistake?: string }): Promise<{ result: Attempt['result']; missing: string[]; state: IdeaState; move: Move }> {
-    const { lesson } = await this.lesson(lessonId)
+  async note(lessonId: string | undefined, input: { idea: string; asked: string; answer: string; covered: boolean[]; alone: boolean; mistake?: string }): Promise<{ result: Attempt['result']; missing: string[]; state: IdeaState; move: Move }> {
+    const course = lessonId ? (await this.lesson(lessonId)).lesson.course : undefined
     const key = keyOf(input.idea)
-    const idea = (await this.ideas()).find((i) => i.id === key || [i.name, ...i.also].some((n) => keyOf(n) === key))
-    if (!idea) throw new Problem(`There is no saved idea "${input.idea}". Ideas in this lesson: ${lesson.ideas.map((i) => i.name).join(', ')}`)
+    const ideas = await this.ideas()
+    const idea = ideas.find((i) => i.id === key || [i.name, ...i.also].some((n) => keyOf(n) === key))
+    if (!idea) throw new Problem(`There is no saved idea "${input.idea}". ${ideas.length ? `Saved: ${ideas.slice(0, 20).map((i) => i.name).join(', ')}.` : ''} Add it with save_ideas, then record this again.`)
     const hits = input.covered.filter(Boolean).length
     const result = hits === input.covered.length ? 'right' : hits ? 'partly' : 'wrong'
-    const id = createHash('sha256').update(`${lessonId}:${idea.id}:${this.now().slice(0, 10)}:${input.answer}`).digest('hex').slice(0, 24)
-    await this.record({ id, lesson: lessonId, question: input.asked.slice(0, 160), idea: idea.id, result, hints: 0, helped: !input.alone, newContext: false, guessable: false, ...(input.mistake && result !== 'right' && { mistake: input.mistake }) }, true)
-    return { result, missing: [], ...(await this.after(idea.id, { intent: 'teach', lesson: lessonId, ...(lesson.course && { course: lesson.course }) })) }
+    const id = createHash('sha256').update(`${lessonId ?? 'chat'}:${idea.id}:${this.now().slice(0, 10)}:${input.answer}`).digest('hex').slice(0, 24)
+    await this.record({ id, lesson: lessonId ?? `chat-${this.now().slice(0, 10)}`, question: input.asked.slice(0, 160), idea: idea.id, result, hints: 0, helped: !input.alone, newContext: false, guessable: false, ...(input.mistake && result !== 'right' && { mistake: input.mistake }) }, true)
+    return { result, missing: [], ...(await this.after(idea.id, { intent: 'teach', ...(lessonId && { lesson: lessonId }), ...(course && { course }) })) }
   }
 
   /** What happened in a lesson, in words the teacher can use. The screen cannot always tell the chat itself. */

@@ -124,14 +124,25 @@ describe('a long, messy session', () => {
     expect((await r.search('alpha', 'Stats')).map((h) => h.file).sort()).toEqual(['Lecture 3.pdf', 'Tutorial 5.pdf'])
   })
 
+  it('turns to a plan when the test moves to tomorrow, and leaves the old answer when they name something new', async () => {
+    const s = await person()
+    await (await s.room()).saveIdeas([idea('Routing'), idea('Congestion', ['Routing'])], 'Networks')
+    const net = await s.open('Networks', check('Congestion', 3))
+    await s.answer(net, 0, true)
+    expect((await s.next('teach', { lesson: net, course: 'Networks', idea: 'Flow control', topic: 'Flow control', noticed: ['knows_it'] })).idea).toBeUndefined()
+    expect((await s.next('catchup', { lesson: net, course: 'Networks', minutes: 120, deadline: s.at(12) })).kind).toBe('plan_time')
+  })
+
   it('keeps what they worked out in the chat, and says where two misses come from', async () => {
     const s = await person()
-    await (await s.room()).saveIdeas([idea('Limits'), idea('Derivatives', ['Limits'])], 'Calculus')
+    await (await s.room()).saveIdeas([idea('Limits'), idea('Sums'), idea('Derivatives', ['Limits'])], 'Calculus')
     const id = await s.open('Calculus', check('Derivatives', 3))
     const said = { idea: 'derivatives', asked: 'slope of x² at 2', answer: 'it is 4 because 2x', covered: [true], alone: true }
     expect((await (await s.room()).note(id, said)).result).toBe('right')
     await (await s.room()).note(id, said)
     expect((await (await s.room()).attempts()).map((a) => a.result)).toEqual(['right'])
+    // No lesson on the board: it still counts.
+    expect((await (await s.room()).note(undefined, { ...said, idea: 'Sums' })).result).toBe('right')
     await expect((await s.room()).note(id, { ...said, idea: 'Volcanoes' })).rejects.toThrow('no saved idea')
     const miss = async (i: number) => { const r = await s.room(); const q = (await r.lesson(id)).lesson.steps[i]!.question!; return r.answer(id, { attempt: `miss-number-${i}`, question: q.id!, response: 1, hints: 0, helped: false }) }
     expect((await miss(0)).trace).toBeUndefined()

@@ -124,7 +124,7 @@ const RULES: Rule[] = [
   ['check their work', (s) => noticed(s, 'check_my_work'), (s) => ({ kind: 'ask_diagnostic', why: '', how: `Say which part holds. ${SITUATIONS.check_my_work.do} If all of it is right, say so and stop there.${s.graded === 'yes' ? ' It is graded, so do not give the corrected version.' : ''}`, steps: [] })],
   // A second example would be a refusal in disguise. They need help with their own page now.
   ['graded, example given', (s) => s.graded === 'yes' && made(s, 'similar_example') && noticed(s, 'just_answer', 'write_it_for_me'), () => ({
-    kind: 'practise', why: '', how: 'No new example and no new lesson. Work on their own text in the chat: say what already works in what they wrote and the one thing that would lift it most. Give a frame with blanks only they can fill, and if time is short, a plan with minutes for each part. Then ask for the next line. Keep it under 150 words.' })],
+    kind: 'practise', why: '', how: 'No new example and no new lesson. Work on their own text in the chat: say what already works in what they wrote and the one thing that would lift it most. Give a frame with blanks only they can fill for the part they are on, and a line on each part that is still missing. If time is short, add minutes. Then ask for the next line. Keep it under 150 words.' })],
   ['graded work', (s) => s.graded === 'yes' && ((s.intent === 'assignment' && untouched(s)) || s.intent === 'answer' || noticed(s, 'just_answer', 'write_it_for_me')), (s) => ({
     kind: 'similar_example', why: 'This one is graded, so we work through a similar one and you do yours.',
     how: noticed(s, 'write_it_for_me') ? SITUATIONS.write_it_for_me.do : 'Say what the task is asking, solve a parallel problem with different numbers or a different case, then ask for their first step on the real one.',
@@ -140,12 +140,18 @@ const RULES: Rule[] = [
     kind: 'check_first', why: 'Fair point. Let us settle that before we go on.',
     how: `${situationHow(s, 'professor_says', 'corrects_you_right', 'corrects_you_wrong')} Work it out again from the start before you answer. If the answer key on the board was wrong, say so, and call change_lesson with \`void\` for that step and a corrected one in \`replace\`: their mark is then removed.` })],
 
+  // Before the last answer: with hours left, the next question is not what they asked for.
+  ['plan the time', (s) => s.intent === 'catchup' && s.ideas.length > 0 && minutesLeft(s) < 180 && s.recent.at(-1)?.kind !== 'plan_time', () => ({
+    kind: 'plan_time', why: '', how: 'Answer in the chat with the plan first: what to do in which order with minutes for each, what to skip and why, and the last few minutes for recalling it without notes. Next to each part, write the one or two facts it comes down to (what, where, what goes in and out), so they can study from the plan itself and not only read a timetable. Skip small details that the course does not clearly ask for, also when they are on the path. If you do not know what the test covers, ask them for the list in one line. Up to 200 words. No new lesson in this message. Then ask one quick question on the first idea.' })],
+
   // what the last answer showed
   ['quiz still open', (s) => !!s.quizOpen, () => ({ kind: 'quiz', why: '', how: 'They are in the middle of it. Answer what they asked in a line, without giving a solution away, and let them finish the questions on the screen.' })],
   ['quiz finished', (s) => !!s.quizzed, (s) => ({
     kind: 'debrief', why: s.quizzed!.fix ? 'Here is how it went, and the one thing to fix first.' : 'Here is how it went.',
     how: `${s.quizzed!.waiting ? 'First mark the waiting answer with grade_answer. ' : ''}They got ${s.quizzed!.right} of ${s.quizzed!.of} right. Say that in one line and name what they clearly have. ${s.quizzed!.fix ? `Then fix this one first: ${s.quizzed!.fix}. Give the reason, and add one new question that would catch it again. Mention the other misses in a line each.` : 'Then offer something harder or the next idea.'} No new quiz yet.`,
     steps: s.quizzed!.fix ? ['explain', 'check'] : [], visuals: visualsFor(s) })],
+  // What they just said comes before an older slip.
+  ['said what they believe', (s) => noticed(s, 'wrong_belief') && s.learning && s.notYet < 6, (s) => ({ kind: 'correct_belief', why: '', how: SITUATIONS.wrong_belief.do, steps: ['explain', 'predict', 'check'], visuals: visualsFor(s) })],
   ['certain but wrong', (s) => s.last?.result === 'wrong' && s.last.confidence === 3 && !usedTwice(s, 'correct_belief'), (s) => ({
     kind: 'correct_belief', why: 'You were sure about this one, so it is worth fixing properly.',
     how: `Say clearly that it is not right and what is. ${s.last?.mistake ? `They believe: "${s.last.mistake}". ` : ''}Show a simple case where that belief gives an impossible result, then ask a new question that would catch it again.`,
@@ -184,13 +190,12 @@ const RULES: Rule[] = [
   ['map', (s) => s.intent === 'map', () => ({ kind: 'map', why: '', how: 'Show how the ideas connect, which matter most and why, and where to start.', visuals: ['map'] })],
   ['exam', (s) => s.intent === 'exam' && !rescue(s), (s) => ({ kind: 'exam', why: s.hasMaterial ? 'Built from your files.' : 'Built from the topic, since there are no past papers here.', how: 'Follow the style of their past papers if there are any, otherwise the syllabus and files, and say which. Mix topics. No hints during it. Explain every mistake afterwards. Never claim to know what will be asked.', steps: ['check'] })],
   ['teach back', (s) => s.intent === 'teachback', (s) => ({ kind: 'teach_back', why: 'You teach, I learn.', how: `Play a curious student who holds one common mistake about ${name(s)}${s.focus?.mistakes[0] ? `: "${s.focus.mistakes[0].wrong}"` : ''}. Ask short real questions. Then list what their explanation covered and what it missed.`, steps: ['teachback'] })],
-  ['quiz', (s) => s.intent === 'quiz', () => ({ kind: 'quiz', why: '', how: `Go straight to questions, as many as they asked for, or 5 if they did not say. Mix the types. Each wrong option carries the mistake behind it. If they want one like their exam, copy its form: an essay question is an "explain" whose points are what a marker looks for. If they want something new, use another idea, not the same one in new clothes.`, steps: ['check'] })],
+  ['quiz', (s) => s.intent === 'quiz', () => ({ kind: 'quiz', why: '', how: `If they just answered some in the chat, mark those first: save each with grade_answer and fix the misses. Otherwise go straight to questions, as many as they asked for, or 5 if they did not say. Mix the types. Each wrong option carries the mistake behind it. If they want one like their exam, copy its form: an essay question is an "explain" whose points are what a marker looks for. If they want something new, use another idea, not the same one in new clothes.`, steps: ['check'] })],
   ['show', (s) => s.intent === 'show', (s) => ({ kind: 'show', why: '', how: `One visual of ${name(s)} the student can work with, one sentence on what to try, one prediction before it moves.`, steps: ['predict'], visuals: visualsFor(s) })],
   ['back after a break', (s) => s.intent === 'resume' && dueIdeas(s).length > 0 && !made(s, 'review'), (s) => {
     const due = dueIdeas(s).slice(0, 2)
     return { kind: 'review', idea: due[0]!.id, why: `Before we go on: do you still have ${due.map((i) => i.name).join(' and ')}?`, how: 'No guilt about the gap. One question on each without help. Right: continue where they stopped. Wrong: a short refresh, not the full lesson.', steps: ['check', 'check'] }
   }],
-  ['said what they believe', (s) => noticed(s, 'wrong_belief'), (s) => ({ kind: 'correct_belief', why: '', how: SITUATIONS.wrong_belief.do, steps: ['explain', 'predict', 'check'], visuals: visualsFor(s) })],
   // When their work is there, making them guess what we can already see only costs them time.
   ['cause in their work', (s) => s.intent === 'unstick' && s.hasMaterial && !s.mine.length, (s) => ({ kind: 'correct_belief', why: '', how: 'Read what they sent and find the first line that goes wrong. If one cause explains it, say it straight away: the line, the reason, what happens because of it. Show it, then ask for a small new case. Only if two causes fit equally well, ask the one question that separates them.', steps: ['explain', 'try'], visuals: visualsFor(s) })],
   // Asking for the cause twice in a row would leave them waiting.
@@ -202,8 +207,6 @@ const RULES: Rule[] = [
 
   // moving through an idea
   ['shown alone, new case next', (s) => s.state.level === 'practised' && s.last?.newContext === false && minutesLeft(s) > 180 && !usedTwice(s, 'new_context'), (s) => ({ kind: 'new_context', why: 'You can do it. Now somewhere it looks different.', how: `Use ${name(s)} in a situation they have not seen, without saying that it is the same idea. Set \`newContext: true\` on that question.`, steps: ['check'] })],
-  ['plan the time', (s) => s.intent === 'catchup' && s.ideas.length > 0 && minutesLeft(s) < 180 && s.recent.at(-1)?.kind !== 'plan_time', () => ({
-    kind: 'plan_time', why: '', how: 'Answer in the chat with the plan first: what to do in which order with minutes for each, what to skip and why, and the last few minutes for recalling it without notes. Skip small details that the course does not clearly ask for, also when they are on the path. No new lesson in this message. Then ask one quick question on the first idea.' })],
   ['nearly there', (s) => s.state.level === 'learning' && s.last?.result === 'right', (s) => ({ kind: 'practise', why: 'One more on your own.', how: 'A different question of a different type, no hints.', steps: ['check'], visuals: [] })],
   ['asked again', (s) => !!s.focus && !s.justAnswered && s.intent !== 'resume' && shown(s), (s) => ({ kind: 'hard_check', why: `You showed ${name(s)} before. Two quick ones to see if it is still there.`, how: 'Two questions without help. Right: offer something harder or the next idea. Wrong: refresh only what was missing.', steps: ['check', 'check'] })],
   ['only parked ideas left', (s) => s.ideas.length > 0 && (!s.focus || shown(s) || s.recent.some((m) => m.kind === 'park_it' && m.idea === s.focus!.id)) && !nextIdea(s) && planPath(s.ideas, s.attempts, s.now).path.length > 0, () => ({ kind: 'wrap_up', why: 'Good place to stop. One idea still needs work, and it comes back next time.', how: 'Say what they can do alone and name the idea that is still open, without disappointment. Offer to continue tomorrow, or a completely different way in now.', steps: ['recap'] })],
@@ -267,7 +270,7 @@ export function decide(situation: Situation): Move {
     kind: draft.kind,
     ...(idea && !quiet && { idea }),
     rule,
-    why: first.length ? 'One thing in your files needs settling first.' : draft.why,
+    why: first.length ? 'One thing in your notes needs settling first.' : draft.why,
     how: [...first.map((n) => `First: ${SITUATIONS[n].do}`), draft.how, ...(quiet ? [] : also.filter((n) => !(first as string[]).includes(n)).map((n) => SITUATIONS[n].do))].join(' '),
     steps: draft.steps ?? [],
     visuals: noticed(situation, 'cannot_see') ? [] : (draft.visuals ?? []),

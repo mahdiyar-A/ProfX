@@ -20,6 +20,12 @@ it('counts how often each kind of sureness was right', () => {
   expect(calibration(said)).toEqual({ 1: { right: 1, of: 1 }, 2: { right: 0, of: 0 }, 3: { right: 1, of: 2 } })
 })
 
+it('answers the belief they just stated before an older slip', () => {
+  const slip = tried('tcp', 'wrong', { mistake: 'mixes up loss and success' })
+  expect(decide(ask({ focus: tcp, ideas: [tcp], attempts: [slip], noticed: ['wrong_belief'] })).kind).toBe('correct_belief')
+  expect(decide(answered([slip])).kind).toBe('target_mistake')
+})
+
 describe('new requests', () => {
   const cases: [string, Partial<Situation>, string][] = [
     ['a quick question gets an answer, not a lesson', { intent: 'answer', topic: 'osmosis' }, 'answer'],
