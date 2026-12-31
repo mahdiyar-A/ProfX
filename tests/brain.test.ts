@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { decide, planPath, type Situation } from '../src/server/brain.ts'
 import type { Idea } from '../src/server/ideas.ts'
-import { falseConfidence, patterns, stateOf, type Attempt } from '../src/server/student.ts'
+import { calibration, falseConfidence, patterns, stateOf, type Attempt } from '../src/server/student.ts'
 import { SITUATION_NAMES, SITUATIONS, WAYS } from '../src/server/teaching.ts'
 
 const NOW = '2027-01-10T12:00:00.000Z'
@@ -14,6 +14,11 @@ const ask = (more: Partial<Situation> = {}): Situation => ({ now: NOW, intent: '
 const tcp = idea('tcp', { needs: ['ip'], mistakes: [{ wrong: 'TCP sends faster after loss', fix: 'It slows down' }] })
 const ip = idea('ip')
 const answered = (attempts: Attempt[], more: Partial<Situation> = {}) => ask({ focus: tcp, ideas: [tcp, ip], attempts, justAnswered: true, ...more })
+
+it('counts how often each kind of sureness was right', () => {
+  const said = [tried('ip', 'right', { confidence: 3 }), tried('ip', 'wrong', { confidence: 3 }), tried('ip', 'right', { confidence: 1 }), tried('ip', 'right')]
+  expect(calibration(said)).toEqual({ 1: { right: 1, of: 1 }, 2: { right: 0, of: 0 }, 3: { right: 1, of: 2 } })
+})
 
 describe('new requests', () => {
   const cases: [string, Partial<Situation>, string][] = [
@@ -36,6 +41,9 @@ describe('new requests', () => {
     ['teach it back', { intent: 'teachback', focus: tcp, ideas: [tcp, ip] }, 'teach_back'],
     ['says ok to everything', { noticed: ['says_ok'], topic: 'x' }, 'practise'],
     ['exam', { intent: 'exam', hasMaterial: true, ideas: [ip] }, 'exam'],
+    ['40 minutes left and what to skip', { intent: 'catchup', deadline: ago(-0.03), ideas: [tcp, ip] }, 'plan_time'],
+    ['the same, once the plan is given', { intent: 'catchup', deadline: ago(-0.03), ideas: [tcp, ip], recent: [{ kind: 'plan_time' }] }, 'predict_first'],
+    ['three days left is not a sprint', { intent: 'catchup', deadline: ago(-3), ideas: [tcp, ip] }, 'predict_first'],
   ]
   it.each(cases)('%s', (_, situation, kind) => expect(decide(ask(situation)).kind).toBe(kind))
 

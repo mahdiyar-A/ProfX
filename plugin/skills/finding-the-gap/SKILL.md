@@ -8,7 +8,7 @@ description: "Find out why a student is stuck: the missing earlier idea, the wro
 
 What they are stuck on is rarely what is missing.
 
-**If their words already show the belief** ("log(a+b) = log a + log b"), do not ask what you can see. Call `next_step` with `wrong_belief` noticed, say why in one line, and let the board show it. The same when they ask "why?": the reason comes first, the question after.
+**If their words already show the belief** ("log(a+b) = log a + log b"), do not ask what you can see. Call `next_step` with `wrong_belief` noticed, say why in one line, and let the board show it. The same when they ask "why?" or their work shows the cause: the reason comes first, the question after.
 
 Otherwise:
 
@@ -24,4 +24,4 @@ If two basics are missing, do the lower one first. If five are missing, say kind
 
 If they are upset, say one kind sentence and give one thing they can do in a minute.
 
-With homework for marks, find the gap with a similar problem. Never hand back a corrected solution.
+With homework for marks, find the gap with a similar problem. Never hand back a corrected solution. If they have no time left, a refusal is no help: give a frame with blanks only they can fill, a plan in minutes, and an honest look at what they already wrote.

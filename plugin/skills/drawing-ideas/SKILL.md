@@ -32,6 +32,7 @@ A visual earns its place when the student can **do** something with it that chan
 6. **5 to 8 frames.** Each frame changes one thing and says why.
 
 ## Strong moves
+- **Draw it first.** On a `plot`, `draw: {ask, because}` lets them draw the curve they expect before the real one appears over it. Use it when most people picture the shape wrong: growth, cooling, demand, a sawtooth, forgetting.
 - **Be inside it.** Token "You": be the packet, the blood cell, the electron, the bill in parliament.
 - **Break it.** A switch that removes one part. What collapses?
 - **What if.** Turn gravity to the Moon's. Set friction to zero.

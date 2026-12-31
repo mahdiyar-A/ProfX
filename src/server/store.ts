@@ -84,9 +84,9 @@ class SqlStore implements Store {
     const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000).toISOString()
     const all = await this.#run("select id, value, exists (select 1 from records r where r.student = s.student and r.kind <> 'student') as used from records s where student <> '*' and kind = 'student'", [])
     const gone = all.filter((r) => {
-      const { seen = '', profile, times } = JSON.parse(String(r.value)) as { seen?: string; profile?: object; times?: object }
+      const { seen = '', profile, times, facts } = JSON.parse(String(r.value)) as { seen?: string; profile?: object; times?: object; facts?: object }
       // Someone who opened ProfX once and told it nothing leaves only an empty record behind.
-      const empty = !r.used && !Object.keys({ ...profile, ...times }).length
+      const empty = !r.used && !Object.keys({ ...profile, ...times, ...facts }).length
       return seen < (empty ? twoDaysAgo : before)
     })
     for (const r of gone) await this.forget(String(r.id))

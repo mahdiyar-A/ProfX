@@ -49,6 +49,7 @@ const Plot = z.object({
   readouts: z.array(z.object({ expr, label: short, unit: z.string().max(20).optional() })).max(4).default([]),
   points: z.array(z.object({ x: expr, y: expr, label: short })).max(4).default([]),
   shade: z.object({ from: expr, to: expr, label: short }).optional().describe('Fills the area under the first curve'),
+  draw: z.object({ ask: short, because: z.string().trim().min(1).max(400) }).optional().describe('The student draws the first curve by hand before the real one appears over it'),
   goal: GOAL.optional(),
 })
 
@@ -370,7 +371,7 @@ export function questionProblems(q: Question, at: string): Problem[] {
     if (a.type === 'choice') {
       const correct = a.options.find((o) => o.right)
       const longest = Math.max(0, ...a.options.filter((o) => !o.right).map((o) => o.text.length))
-      if (correct && correct.text.length > 40 && correct.text.length > longest * 1.8) out.push({ at: `${answerAt}.options`, problem: 'the right option is much longer than the others, which gives it away. Make the lengths similar' })
+      if (correct && correct.text.length > 40 && correct.text.length > longest * 1.8) out.push({ at: `${answerAt}.options`, problem: 'the right option is much longer than the others, which gives it away. Make the wrong ones as full and as exact as the right one. Do not cut the right one short' })
     }
   }
   if (a.type === 'number') {
@@ -418,7 +419,7 @@ function stepProblems(step: Step, at: string): Problem[] {
 function hasGuess(v: Visual | undefined): boolean {
   if (!v) return false
   if (v.type === 'steps' || v.type === 'cells' || v.type === 'code') return v.frames.some((f) => f.guess)
-  return v.type === 'compare' ? v.rows.some((r) => r.hide) : (v.type === 'plot' || v.type === 'system') && !!v.goal
+  return v.type === 'compare' ? v.rows.some((r) => r.hide) : v.type === 'plot' ? !!v.goal || !!v.draw : v.type === 'system' && !!v.goal
 }
 
 export type Checked = { steps: Step[]; problems: Problem[]; broken: Broken[]; ignored: string[] }

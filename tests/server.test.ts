@@ -138,7 +138,7 @@ describe('over a real connection', () => {
     const student = codeIn((await call('next_step', { intent: 'teach', topic: 'tcp' })).text)
     await call('save_ideas', { student, course: 'Nets', ideas: [{ name: 'TCP', gist: 'g' }] })
     expect((await call('next_step', { student, intent: 'teach', topic: 'photosynthesis' })).text).toMatch(/start with photosynthesis/i)
-    expect((await call('next_step', { student, intent: 'teach', topic: 'Nets', course: 'Nets' })).text).toContain('on "tcp"')
+    expect((await call('next_step', { student, intent: 'teach', topic: 'Nets', course: 'Nets' })).text).toContain('on "TCP"')
   })
   it('keeps students apart and explains mistakes', async () => {
     expect((await call('teach', { title: 'x', steps: [{ kind: 'explain', say: 'x' }] })).text).toContain('next_step first')

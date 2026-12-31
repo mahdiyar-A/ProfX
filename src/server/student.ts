@@ -85,6 +85,13 @@ export function patterns(attempts: readonly Attempt[]): Pattern[] {
   return [...found.values()].sort((a, b) => b.times - a.times)
 }
 
+/** How often they were right when they said how sure they were. */
+export function calibration(attempts: readonly Attempt[]): Record<1 | 2 | 3, { right: number; of: number }> {
+  const out = { 1: { right: 0, of: 0 }, 2: { right: 0, of: 0 }, 3: { right: 0, of: 0 } }
+  for (const a of attempts) if (a.confidence) { out[a.confidence].of++; if (a.result === 'right') out[a.confidence].right++ }
+  return out
+}
+
 /** Things the student was certain about and had wrong, unless they have since got the idea right alone. */
 export function falseConfidence(attempts: readonly Attempt[]): Attempt[] {
   const sorted = [...attempts].sort((a, b) => a.at.localeCompare(b.at))

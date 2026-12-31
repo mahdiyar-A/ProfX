@@ -3,7 +3,7 @@ import type { Answer, Broken, Visual } from '../shared/lesson.ts'
 
 export const VISUALS: Record<Visual['type'], { use: string; example: object }> = {
   plot: {
-    use: 'A formula the student can move. One or two sliders. `goal` makes it a small challenge.',
+    use: 'A formula the student can move. One or two sliders. `goal` makes it a small challenge. When the shape is the surprise, add draw: {ask, because}: they draw the curve they expect, then the real one appears over theirs. Formulas use * and ^, `equation` is LaTeX.',
     example: { type: 'plot', equation: 'A = P(1 + r)^t', x: { name: 't', label: 'Years', min: 0, max: 30 }, y: { label: 'Dollars' }, curves: [{ expr: '1000*(1+r/100)^t', label: 'Savings' }], controls: [{ name: 'r', label: 'Interest rate', min: 0, max: 12, step: 0.5, start: 3, unit: '%' }], readouts: [{ expr: '1000*(1+r/100)^30', label: 'After 30 years', unit: '$' }], goal: { say: 'Find a rate that turns $1000 into $4000 in 30 years', found: 'Under 5% is enough, because each year builds on the last.', when: '1000*(1+r/100)^30 >= 4000' } },
   },
   steps: {
@@ -61,8 +61,8 @@ export const STEPS = `Each step: {kind, say, idea?, title?, visual?, question?, 
 - sources: [{file, page, text}] with exact words from read_material. Never make one up.
 - from: "classmate" for someone who holds a common mistake or asks the shy question.`
 
-export function format(visuals: readonly Visual['type'][], answers: readonly Answer['type'][]): string {
-  return [STEPS, `question: ${JSON.stringify(QUESTION)}`, ...answers.map(answerFormat), ...visuals.map(visualFormat)].join('\n')
+export function format(visuals: readonly Visual['type'][], answers: readonly Answer['type'][], basics = true): string {
+  return [...(basics ? [STEPS, `question: ${JSON.stringify(QUESTION)}`] : []), ...answers.map(answerFormat), ...visuals.map(visualFormat)].join('\n')
 }
 
 const part = (o: { use: string; example: object }, field: string) => `${o.use}\n  ${field}: ${JSON.stringify(o.example)}`

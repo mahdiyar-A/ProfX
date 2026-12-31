@@ -22,7 +22,7 @@ Date, length, form, what is allowed, what carries marks. Take it from the syllab
 3. Ask it again later with other numbers.
 
 ## A plan for the time left
-Pass `minutes`. ProfX picks by importance, by what rests on it and by what they have shown. Be plain about what is left out. When a day is lost, plan again without blame.
+Pass `minutes`. If they ask what to skip, answer that first, in the chat. ProfX picks by importance, by what rests on it and by what they have shown. Be plain about what is left out. When a day is lost, plan again without blame.
 - **Weeks:** a few ideas a day, old ones coming back.
 - **Days:** important and weak first, practice from day one.
 - **Hours:** the few ideas that carry most, one worked example and one solo question each.
