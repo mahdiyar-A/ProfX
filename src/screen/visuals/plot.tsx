@@ -79,7 +79,7 @@ export function Plot({ v, cue, onDone }: VisualProps<VisualOf<'plot'>>) {
       {v.shade && <p className="key"><i className="swatch" />{v.shade.label}</p>}
       <Readouts items={v.readouts.map((r) => ({ label: r.label, value: number(at(r.expr), r.unit), was: before && number(formula(r.expr).at(before), r.unit) }))} />
       {v.controls.map((c) => <Slider key={c.name} {...c} value={now[c.name]!} onStart={() => setBefore(now)} onChange={(n) => setNow((s) => ({ ...s, [c.name]: n }))} />)}
-      {v.goal && <Goal say={v.goal.say} reached={reached} />}
+      {v.goal && <Goal {...v.goal} reached={reached} />}
     </div>
   )
 }

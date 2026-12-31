@@ -78,7 +78,7 @@ export function SystemView({ v, cue, onDone }: VisualProps<System>) {
       {v.parts.filter((p) => p.start !== undefined).map((p) => p.switch
         ? <label key={p.id} className="switch"><input type="checkbox" role="switch" checked={isOn(p, values[p.id]!)} onChange={(e) => { setBefore(values); setSet((s) => ({ ...s, [p.id]: e.target.checked ? p.max : p.min })) }} /><span>{p.label}</span></label>
         : <Slider key={p.id} label={p.label} unit={p.unit} min={p.min} max={p.max} value={set[p.id]!} onStart={() => setBefore(values)} onChange={(n) => setSet((s) => ({ ...s, [p.id]: n }))} />)}
-      {v.goal && <Goal say={v.goal.say} reached={reached} />}
+      {v.goal && <Goal {...v.goal} reached={reached} />}
     </div>
   )
 }

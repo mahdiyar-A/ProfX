@@ -75,7 +75,7 @@ export function MapView({ v: given, onDone, big, saved }: VisualProps<MapVisual>
         </svg>
       </div>
       {v.ideas.some((i) => i.state) && <p className="key levels">{(['new', 'learning', 'practised', 'proven'] as const).map((s) => <span key={s}><svg width="12" height="16" aria-hidden="true"><Level state={s} x={1} y={1} /></svg>{LEVEL[s]}</span>)}</p>}
-      <div className="about" aria-live="polite">
+      <div className={v.ideas.some((i) => i.note) || saved ? 'about' : 'about short'} aria-live="polite">
         <Text as="h2">{idea.label}</Text>
         {idea.note && <Text>{idea.note}</Text>}
         {idea.due && <p className="truth">Due for a quick check</p>}

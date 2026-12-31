@@ -38,6 +38,9 @@ button:disabled { cursor: default; opacity: 0.45; }
 .soft:not(:disabled):hover, .option:not(:has(:disabled)):hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .quiet { color: var(--ink-2); padding-inline: 8px; text-decoration: underline; text-decoration-color: var(--hair); text-underline-offset: 4px; }
 .quiet:not(:disabled):hover { color: var(--ink); text-decoration-color: currentColor; }
+/* English labels keep their question mark at the end inside a right-to-left lesson. */
+[dir=rtl] :is(button, .count, .sure > span, .key, .quiet-text) { unicode-bidi: plaintext; }
+sup { font-size: 0.72em; line-height: 0; }
 .quiet:disabled { text-decoration: none; }
 
 /* flow */
@@ -238,6 +241,7 @@ textarea:focus { border-color: var(--mine); }
 .levels { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; }
 .levels span { display: inline-flex; align-items: center; gap: 6px; }
 .map .about { display: grid; gap: 4px; min-height: 116px; align-content: start; }
+.map .about.short { min-height: 0; }
 .map.big .map-window { overflow: auto; height: calc(100vh - 240px); min-height: 280px; cursor: grab; }
 .map.big svg { max-width: none; }
 .page-image { position: relative; overflow: hidden; border: 1px solid var(--hair); max-width: 720px; }

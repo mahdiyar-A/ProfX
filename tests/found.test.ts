@@ -157,3 +157,11 @@ describe('attacks', () => {
     http.close()
   })
 })
+
+describe('goals', () => {
+  it('keeps what a challenge shows separate from the challenge', () => {
+    const goal = { say: 'Double it', found: 'About 7%.', when: 'r > 7' }
+    const { steps } = checkSteps([{ kind: 'try', say: 'x', visual: { ...(VISUALS.plot.example as object), goal } }])
+    expect(steps[0]!.visual).toMatchObject({ goal })
+  })
+})

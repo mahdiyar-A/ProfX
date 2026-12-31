@@ -90,7 +90,7 @@ function Message({ text, wait = false }: { text: string; wait?: boolean }) {
 function Sheet({ lesson, big }: { lesson: Open; big: boolean }) {
   return (
     <main className="sheet" dir={direction(lesson)}>
-      <h1>{lesson.title}</h1>
+      <Text as="h1">{lesson.title}</Text>
       {lesson.steps.map((s) => (
         <section key={s.id}>
           {s.title && <Text as="h2">{s.title}</Text>}
@@ -140,7 +140,7 @@ function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; know
   return (
     <main className={`lesson ${lesson.purpose}`} dir={direction(lesson)}>
       <div ref={top} tabIndex={-1} className="top">
-        {at === 0 && !single && <header><h1>{lesson.title}</h1>{lesson.why && <Text className="why">{lesson.why}</Text>}</header>}
+        {at === 0 && !single && <header><Text as="h1">{lesson.title}</Text>{lesson.why && <Text className="why">{lesson.why}</Text>}</header>}
         <div role="status">{cue?.say && (!cue.step || cue.step === step?.id) && <Text className="cue">{cue.say}</Text>}</div>
       </div>
       {step
@@ -192,7 +192,7 @@ function StepView({ step, lesson, known, big, cue, onTry, onOver, onContinue, ex
         </section>
       )}
       {q && <div hidden={easier}><QuestionView q={q} kind={step.kind} known={k} exam={exam} helped={rescued} onTry={onTry} onOver={() => onOver(q.id!)} onStuck={step.rescue && !rescued ? () => setRescued(true) : undefined} /></div>}
-      <Sources list={[...step.sources, ...(settled ? (q?.sources ?? []) : [])]} lesson={lesson.id} />
+      <Sources list={[...step.sources, ...(settled ? (q?.sources ?? []) : [])].filter((s) => step.visual?.type !== 'page' || s.file !== step.visual.file || s.page !== step.visual.page)} lesson={lesson.id} />
       <div className="foot">
         {!exam && step.visual?.type !== 'map' && <More step={step} lesson={lesson} expectNews={expectNews} />}
         {onContinue && settled && <button className={main ? 'main' : 'soft'} onClick={onContinue}>Continue</button>}

@@ -16,9 +16,12 @@ export function Formula({ tex, block = false }: { tex: string; block?: boolean }
   return html ? <span className={block ? 'formula' : undefined} dangerouslySetInnerHTML={{ __html: html }} /> : <code>{tex}</code>
 }
 
+/** Teachers also write 10^8 and (1+r)^t outside of math. */
+const raised = (s: string): ReactNode[] => s.split(/(?<=[\p{L}\p{N})])\^(\([^()\s]{1,12}\)|[-−]?\d+|[a-z](?![\p{L}\p{N}]))/u).map((p, i) => (i % 2 ? <sup key={i}>{p.replace(/^\((.*)\)$/, '$1')}</sup> : p))
+
 export function rich(text: string): ReactNode[] {
   return text.split(PARTS).map((part, i) => {
-    if (i % 2 === 0) return <Fragment key={i}>{part}</Fragment>
+    if (i % 2 === 0) return <Fragment key={i}>{raised(part)}</Fragment>
     if (part.startsWith('$$')) return <Formula key={i} tex={part.slice(2, -2)} block />
     if (part.startsWith('$')) return <Formula key={i} tex={part.slice(1, -1)} />
     if (part.startsWith('**')) return <strong key={i}>{rich(part.slice(2, -2))}</strong>

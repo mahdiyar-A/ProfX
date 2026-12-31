@@ -632,7 +632,8 @@ export function linesFromPdfItems(
     .filter((item) => item.str.trim() && item.transform.length >= 6 && Number.isFinite(item.transform[4]) &&
       Number.isFinite(item.transform[5]) && Number.isFinite(item.width) && Number.isFinite(item.height))
     .map((item) => ({
-      text: item.str,
+      // Slide bullets are drawn with a symbol font whose letters come out as a section sign or an empty box.
+      text: item.str.replace(/[\uf000-\uf0ff]|§(?=\s*$|\s+\D)/g, '•'),
       x: item.transform[4] ?? 0,
       baseline: item.transform[5] ?? 0,
       width: Math.max(0, item.width),

@@ -23,6 +23,11 @@ export const Source = z.object({
 // ---------------------------------------------------------------- visuals
 
 /** Stops a visual and asks for a prediction before it moves on. */
+const GOAL = z.object({
+  say: short.describe('The challenge, visible from the start. Never the answer'),
+  found: short.optional().describe('What it shows, told once they reach it'),
+  when: expr.describe('True when it is 1'),
+})
 const Guess = z.object({
   ask: short,
   options: z.array(short).min(2).max(4),
@@ -44,7 +49,7 @@ const Plot = z.object({
   readouts: z.array(z.object({ expr, label: short, unit: z.string().max(20).optional() })).max(4).default([]),
   points: z.array(z.object({ x: expr, y: expr, label: short })).max(4).default([]),
   shade: z.object({ from: expr, to: expr, label: short }).optional().describe('Fills the area under the first curve'),
-  goal: z.object({ say: short, when: expr }).optional().describe('A target to reach with the sliders, true when `when` is 1'),
+  goal: GOAL.optional(),
 })
 
 const Steps = z.object({
@@ -105,7 +110,7 @@ const System = z.object({
     .max(10),
   links: z.array(z.object({ from: id, to: id, effect: z.enum(['raises', 'lowers', 'changes']).default('changes') })).min(1).max(20),
   says: z.array(z.object({ when: expr, say: short })).max(8).default([]).describe('The first true line is shown under the drawing'),
-  goal: z.object({ say: short, when: expr }).optional(),
+  goal: GOAL.optional(),
 })
 
 const Compare = z.object({

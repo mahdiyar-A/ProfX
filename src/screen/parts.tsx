@@ -1,7 +1,7 @@
 /** Small pieces shared by the visuals. */
 import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react'
 import type { Guess } from '../shared/lesson.ts'
-import { number, Text } from './text.tsx'
+import { number, rich, Text } from './text.tsx'
 
 /** What the teacher asked the visual to do from the chat. */
 export type Cue = { id: string; frame?: number | undefined; set?: Record<string, number> | undefined }
@@ -47,8 +47,8 @@ export function useGoal(met: boolean, onDone: () => void): boolean {
   }, [met, reached, onDone])
   return reached
 }
-export function Goal({ say, reached }: { say: string; reached: boolean }) {
-  return <p className={reached ? 'goal reached' : 'goal'} aria-live="polite"><b>{reached ? 'You found it: ' : 'Try this: '}</b>{say}</p>
+export function Goal({ say, found, reached }: { say: string; found?: string | undefined; reached: boolean }) {
+  return <p className={reached ? 'goal reached' : 'goal'} aria-live="polite"><b>{reached ? 'You found it: ' : 'Try this: '}</b>{rich((reached && found) || say)}</p>
 }
 
 /** Options for a prediction or a choice. Real radio buttons, so arrows and screen readers work. */

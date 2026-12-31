@@ -4,7 +4,7 @@ import type { Answer, Broken, Visual } from '../shared/lesson.ts'
 export const VISUALS: Record<Visual['type'], { use: string; example: object }> = {
   plot: {
     use: 'A formula the student can move. One or two sliders. `goal` makes it a small challenge.',
-    example: { type: 'plot', equation: 'A = P(1 + r)^t', x: { name: 't', label: 'Years', min: 0, max: 30 }, y: { label: 'Dollars' }, curves: [{ expr: '1000*(1+r/100)^t', label: 'Savings' }], controls: [{ name: 'r', label: 'Interest rate', min: 0, max: 12, step: 0.5, start: 3, unit: '%' }], readouts: [{ expr: '1000*(1+r/100)^30', label: 'After 30 years', unit: '$' }], goal: { say: 'Find a rate that turns $1000 into $4000 in 30 years', when: '1000*(1+r/100)^30 >= 4000' } },
+    example: { type: 'plot', equation: 'A = P(1 + r)^t', x: { name: 't', label: 'Years', min: 0, max: 30 }, y: { label: 'Dollars' }, curves: [{ expr: '1000*(1+r/100)^t', label: 'Savings' }], controls: [{ name: 'r', label: 'Interest rate', min: 0, max: 12, step: 0.5, start: 3, unit: '%' }], readouts: [{ expr: '1000*(1+r/100)^30', label: 'After 30 years', unit: '$' }], goal: { say: 'Find a rate that turns $1000 into $4000 in 30 years', found: 'Under 5% is enough, because each year builds on the last.', when: '1000*(1+r/100)^30 >= 4000' } },
   },
   steps: {
     use: 'Anything that happens in stages, or a structure something travels through. layout: flow (left to right), down, layers (stacked), ring (cycle). `carry` shows what the traveller holds. Token "You" puts the student inside it.',
