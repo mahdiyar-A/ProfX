@@ -2,7 +2,7 @@
 
 ## Before the live test (31 December 2026)
 
-Code: `f16106c`. V2 is not published yet.
+Code: `f16106c`. V2 was not published at this point.
 
 ### What is new
 - **Reads the whole sitting.** Notices help on every question, right and wrong in turns, answers getting worse, and answers far too fast. It says what it saw and never guesses how someone feels.
@@ -35,3 +35,34 @@ Code: `f16106c`. V2 is not published yet.
 ### Not tested yet
 - V2 in live chats, and inside the real Claude app.
 - Whether people learn more with it. The students above are simulated.
+
+## After the live test (31 December 2026)
+
+Code tested: `f16106c`, installed fresh. 14 study chats, one pass, scored by two judge models that did not know which answer was whose. 12 more chats tried the new features.
+
+### Result
+V2 was **not ready**: it said too much. Everything else met the bar.
+
+| | V1 | V2 |
+|---|---|---|
+| Average score, first judge (of 5) | 4.77 | 4.74 |
+| Average score, second judge (of 5) | 4.46 | 4.38 |
+| Words in a chat reply | 129 | 145 |
+| Replies over 150 words, of 42 | 7 | 19 |
+| Steps on the board in a chat | 2.0 | 3.1 |
+
+- **Good:** no crash, no seriously wrong fact, no graded work solved, no progress lost. No message was pushy or judging.
+- **Level with V1:** being correct, finding the cause of a mistake, making the student do the work. Exam help leaned to V2.
+- **Worse than V1:** length, with both judges.
+
+### Fixed since
+- 90 words in the chat instead of 120, and one or two steps on the board for a first answer instead of two to four (`fb13627`). A second run of the 14 chats checks this.
+
+### Known, not fixed yet
+- Asking to stay on one idea can still be answered with "next idea".
+- Rushing, or needing a hint every time, is noticed but not acted on while the student keeps asking for more questions.
+- A topic from a past exam can be missing from today's plan when the files already named it. A fix is ready on `profx-tryout-2`.
+- A short second name can take the credit meant for another topic.
+
+### What this does not show
+The students were simulated and 14 chats is a small sample. It was not tried by real students or inside the real Claude app, and it does not show that anyone learns more.
