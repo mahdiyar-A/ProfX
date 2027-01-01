@@ -32,6 +32,8 @@ test('skills and commands only name tools, intents and fields that exist', () =>
   }
 })
 
-test('nothing the teacher reads names a sample course', () => {
-  for (const { name, text } of [...skills, ...commands, { name: 'tools', text: code }]) expect(text.match(/\b[A-Z]{3,4} ?\d{3}\b/g), name).toBeNull()
+test('sample courses come from many subjects, never one', () => {
+  const subjects = (text: string) => new Set([...text.matchAll(/\b([A-Z]{2,4}) ?\d{3,4}\b/g)].map((m) => m[1]))
+  expect(subjects(code).size).toBeGreaterThanOrEqual(5)
+  for (const s of [...skills, ...commands]) expect(subjects(s.text).size, s.name).not.toBe(1)
 })

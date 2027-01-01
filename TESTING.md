@@ -93,6 +93,13 @@ The same V1 answers moved by up to 0.43 on one aspect between rounds, so differe
 ### Automatic checks on `6bb54f7`
 382 unit tests and 45 screen tests passed (2 more only take pictures). Type check, build and plugin validation passed.
 
+### 0.2.1
+Two fixes after someone tried it in the real chat. They were checked by the automatic tests, not by a new round of study chats.
+- The sample course was always the same one. Samples now come from many subjects, and any course name or code works.
+- The warning about a file from another course only read three-digit codes. It now also reads ones like SOCI 1043, GG 369 and MAT137H1.
+
+384 unit tests and 45 screen tests passed.
+
 ### Known, not fixed yet
 - The day's plan can leave out a topic that was worth many marks on a past exam.
 - A tired student who wants to go on can still get an easy question on a new idea.

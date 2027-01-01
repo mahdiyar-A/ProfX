@@ -184,7 +184,7 @@ export class Room {
 
   // -------------------------------------------------------------- material
 
-  /** The spelling already in use, because another chat may write "cpsc441" for "CPSC 441". */
+  /** The spelling already in use, because another chat may write "soci1043" for "SOCI 1043". */
   async courseName(name: string): Promise<string> {
     const same = (s: string) => keyOf(s).replaceAll('-', '')
     const [files, ideas, found] = await Promise.all([this.files(), this.ideas(), this.store.sizes(this.owner, 'findings')])

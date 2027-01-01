@@ -42,6 +42,16 @@ describe('over a real connection', () => {
     expect(r.contents[0]).toMatchObject({ mimeType: 'text/html;profile=mcp-app', text: expect.stringContaining('lesson') })
   })
 
+  it('takes a course under any name or code', async () => {
+    const student = codeIn((await call('next_step', { intent: 'teach', topic: 'loops', graded: 'no' })).text)
+    for (const course of ['SOCI 1043', 'MAT137H1', '6.1010', 'Art History', 'Études françaises 1', 'Bio w/ Dr. K (Tues)', '42']) {
+      await call('add_text', { student, course, name: `Notes for ${course}`, pages: [{ n: 1, text: `Only page of the notes for ${course}.` }] })
+      const { text } = await call('read_material', { student, course })
+      expect(text, course).toContain(`Notes for ${course}`)
+      expect(text.match(/Notes for /g), course).toHaveLength(1)
+    }
+  })
+
   it('offers what is half done to someone who comes back, but not to someone who names a topic', async () => {
     const student = codeIn((await call('next_step', { intent: 'teach', topic: 'loops', course: 'Python', graded: 'no' })).text)
     const lesson = lessonIn((await call('teach', { student, title: 'Loops', course: 'Python', ideas: ['Loops'], steps: [{ kind: 'check', say: 'One.', question: choice('First?') }, { kind: 'check', say: 'Two.', question: choice('Second?') }] })).text)

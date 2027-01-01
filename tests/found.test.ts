@@ -93,6 +93,11 @@ describe('what the teacher is told', () => {
   it('notices files from another course', () => {
     expect(strangers(['SOCI303 Reflection.pdf', 'SOCI303_Notes.pdf', 'S26 ECON 311 LEC 01.pdf', 'Chapter 2.pptx'], 'SOCI 301').join(' ')).toMatch(/say SOCI 303, not SOCI 301.*ECON 311/s)
     expect(strangers(['CPSC441_a.pdf', 'b.pdf'], 'CPSC 441')).toEqual([])
+    // Code styles from other universities.
+    for (const [mine, other] of [['SOCI 1043', 'SOCI 1053'], ['BIO-101', 'CHM 101'], ['GG369', 'GG231'], ['MAT137H1', 'MAT157Y1'], ['ENGL 1100.03', 'HIST 1301']] as const) {
+      expect(strangers([`${mine} a.pdf`, `${mine}_b.pdf`, `${other} c.pdf`], mine).join(' '), mine).toContain(`otherwise: ${other} c.pdf`)
+    }
+    expect(strangers(['SOCI 1043 a.pdf', 'FALL 2025.pdf', 'SOCI 2025.pdf', 'LEC 101.pdf', 'EXAM 2024.pdf', 'CH 100.pdf'], 'SOCI 1043')).toEqual([])
   })
   it('finds words with accents and plurals in the files', async () => {
     const room = await Room.open(sqliteStore(':memory:'), undefined)
