@@ -56,13 +56,49 @@ V2 was **not ready**: it said too much. Everything else met the bar.
 - **Worse than V1:** length, with both judges.
 
 ### Fixed since
-- 90 words in the chat instead of 120, and one or two steps on the board for a first answer instead of two to four (`fb13627`). A second run of the 14 chats checks this.
-
-### Known, not fixed yet
-- Asking to stay on one idea can still be answered with "next idea".
-- Rushing, or needing a hint every time, is noticed but not acted on while the student keeps asking for more questions.
-- A topic from a past exam can be missing from today's plan when the files already named it. A fix is ready on `profx-tryout-2`.
-- A short second name can take the credit meant for another topic.
+- 90 words in the chat instead of 120, and one or two steps on the board for a first answer instead of two to four (`fb13627`). A second run of the 14 chats brought it down to 130 words.
 
 ### What this does not show
 The students were simulated and 14 chats is a small sample. It was not tried by real students or inside the real Claude app, and it does not show that anyone learns more.
+
+## Final test of V2 (1 January 2027)
+
+Version 0.2.0. The full round ran on `a579d02`: the same 14 study chats with two judges, 12 chats on the new features and 8 new ones, all with simulated students. What it found was fixed, and those parts were tried again live. The last code commit is `6bb54f7`.
+
+### Result
+**Ready.** About level with V1 in the 14 judged chats, and shorter. No crash, no graded work solved, no study record lost, no seriously wrong fact.
+
+| | V1 | V2 |
+|---|---|---|
+| Average score, first judge (of 5) | 4.61 | 4.67 |
+| Average score, second judge (of 5) | 4.62 | 4.49 |
+| Words in a chat reply | 129 | 117 |
+| Replies over 150 words, of 42 | 7 | 4 |
+| Steps on the board in a chat | 2.0 | 2.1 |
+
+The same V1 answers moved by up to 0.43 on one aspect between rounds, so differences this small say little.
+
+### Found and fixed
+| Problem | Now |
+|---|---|
+| A topic the professor had ruled out could still be listed as likely | It goes last, with who said so |
+| A topic from a past exam could be missing from today's plan | It counts, and old exams or another teacher's count less |
+| Two right answers after a mistake counted as knowing it | It takes three |
+| Tired or overloaded students could get a new topic | Something easy, or a stop |
+| Wanting to stay on a topic was answered with the next one | The next one is offered once, then it stays |
+| A student who came back was not told about an exam tomorrow | The next exam and its date are named first |
+| A wrong answer in the chat could be treated as a new topic | It looks for what went wrong |
+| The day before an exam, a new topic was started unasked | It says what is still open, and the student chooses |
+
+### Automatic checks on `6bb54f7`
+382 unit tests and 45 screen tests passed (2 more only take pictures). Type check, build and plugin validation passed.
+
+### Known, not fixed yet
+- The day's plan can leave out a topic that was worth many marks on a past exam.
+- A tired student who wants to go on can still get an easy question on a new idea.
+- When the student asks for their work to be checked, the next step can differ from the one given with the mark. Both fit the answer.
+- Two different questions answered with the same words on the same day count as one.
+- A short second name can take the credit meant for another topic.
+
+### What this does not show
+One run per chat, with simulated students. It was not tried by real students or watched inside the real Claude app, and it does not show that anyone learns more.
