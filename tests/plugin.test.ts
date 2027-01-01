@@ -31,3 +31,7 @@ test('skills and commands only name tools, intents and fields that exist', () =>
     for (const [, word] of text.matchAll(/`([a-z_]+)(?::[^`]*)?`/g)) expect(new RegExp(`\\b${word}\\b`).test(code) || (INTENTS as readonly string[]).includes(word!), `${name}: ${word}`).toBe(true)
   }
 })
+
+test('nothing the teacher reads names a sample course', () => {
+  for (const { name, text } of [...skills, ...commands, { name: 'tools', text: code }]) expect(text.match(/\b[A-Z]{3,4} ?\d{3}\b/g), name).toBeNull()
+})
