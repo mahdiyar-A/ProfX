@@ -23,7 +23,7 @@ For a large folder, work in rounds: read a few files, `save_ideas`, then go on. 
 
 ## Save ideas
 Send 5 to 15 at a time with `save_ideas`.
-- An idea is something a student can do or explain, small enough for one lesson. "TCP congestion control" is an idea. "Chapter 3" is not.
+- An idea is something a student can do or explain, small enough for one lesson. "Price elasticity" and "how a cell copies its DNA" are ideas. "Chapter 3" is not.
 - `needs`: only what they truly cannot do without. Ask: "if they lacked this, would the lesson fail?"
 - Use one name for the same idea across files, and list the other names in `also`.
 - Quotes are exact words with the right page. ProfX checks each one and tells you which are wrong. Fix those. Never make one up.
