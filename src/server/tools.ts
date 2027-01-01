@@ -31,7 +31,7 @@ export const INSTRUCTIONS = `ProfX turns this chat into a teacher. You are the t
 
 When someone wants to learn, understand, practise, revise or get unstuck, call next_step first. It tells you what to do now, why, and which lesson parts to use. Then follow it.
 - A quick factual question needs no tools. Just answer it.
-- Teach with the board (teach) when seeing, trying or being tested helps. In the chat, answer what they asked in under 120 words. Say each thing in one place, the chat or the board, and ask one question at a time.
+- Teach with the board (teach) when seeing, trying or being tested helps. In the chat, answer what they asked in under 90 words. Say each thing in one place, the chat or the board, and ask one question at a time.
 - You speak first: after a wrong answer, act on it without waiting to be asked.
 - Never say a student knows something because they said so. Only answers without help count, and the tools keep that record.
 - Never solve work they hand in for marks. Teach the same idea on a similar problem, then they do theirs.
@@ -71,10 +71,10 @@ const list = (items: readonly string[]) => items.map((i) => `- ${i}`).join('\n')
 
 /** The commonest way to lose a student is too much at once, and saying it both here and there. */
 const size = (open: number | undefined) => open === undefined
-  ? 'Size: 2 to 4 short steps on the board (40 words of `say` at most) and under 120 words beside it in the chat. Say each thing in one place only: the whole answer to what they asked in the chat, what they see and try on the board. Draw their own problem, sentence or example, not a new one.'
+  ? 'Size: 1 or 2 short steps on the board (40 words of `say` at most; more only for a quiz, an exam, a sheet or a full lesson they asked for) and under 90 words beside it in the chat. Say each thing in one place only: in the chat the whole answer to what they asked, on the board what they see and try. To get short, drop the lead-in, the praise, the recap and the second example, never a part of the answer. Draw their own problem, sentence or example, not a new one.'
   : open >= 2
-    ? `Size: ${open} questions on the board still wait for an answer, so add none. Answer in the chat in under 120 words, or put a better step in place of a waiting one with \`replace\`.`
-    : 'Size: under 120 words in the chat, one question at a time, and at most one new step on the board, only for what has to be seen or tried. Never the same thing in both. Look back once: if they gave you several things, or you promised one for later, say in a line what is still open and take it next.'
+    ? `Size: ${open} questions on the board still wait for an answer, so add none. Answer in the chat in under 90 words, or put a better step in place of a waiting one with \`replace\`.`
+    : 'Size: under 90 words in the chat, one question at a time, and at most one new step on the board, only for what has to be seen or tried. Never the same thing in both. Look back once: if they gave you several things, or you promised one for later, say in a line what is still open and take it next.'
 
 function moveText(move: Move, about = move.idea, waiting?: number | false): string {
   return [
@@ -83,7 +83,7 @@ function moveText(move: Move, about = move.idea, waiting?: number | false): stri
     move.seen && `What this sitting shows: ${move.seen}. If what they say points elsewhere, trust that and pass it in \`noticed\`.`,
     `Do: ${move.how}`,
     move.never.length && `Never: ${move.never.join(' ')}`,
-    move.steps.length && `Steps to use, in order: ${move.steps.join(', ')}`,
+    move.steps.length && `Steps to use, in order, spread over the next messages when they are more than the size below: ${move.steps.join(', ')}`,
     move.visuals.length && `Visuals that fit: ${move.visuals.join(' or ')}. Pick one, or none if words are enough.`,
     waiting !== false && move.steps.length && size(waiting),
   ].filter(Boolean).join('\n')
@@ -351,7 +351,7 @@ export function buildServer(setup: Setup): McpServer {
   })
   registerAppTool(server, 'teach', {
     title: 'Teach on the board',
-    description: `Opens an interactive lesson, quiz, visual, exam or cheat sheet on the student's screen. Call next_step first: it returns the format for \`steps\`. Send 2 to 6 steps, then add more with change_lesson. Visuals: ${Object.keys(VISUALS).join(', ')}. Questions: ${Object.keys(ANSWERS).join(', ')}. ProfX checks everything and tells you exactly what to fix. Solve every question yourself before you send it.`,
+    description: `Opens an interactive lesson, quiz, visual, exam or cheat sheet on the student's screen. Call next_step first: it returns the format for \`steps\`. Send 1 or 2 steps for a first answer, up to 6 for a quiz, an exam, a sheet or a full lesson, then add more with change_lesson. Visuals: ${Object.keys(VISUALS).join(', ')}. Questions: ${Object.keys(ANSWERS).join(', ')}. ProfX checks everything and tells you exactly what to fix. Solve every question yourself before you send it.`,
     inputSchema: teachInput,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     _meta: ui(LESSON_SCREEN),
