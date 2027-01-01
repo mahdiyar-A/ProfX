@@ -42,6 +42,19 @@ describe('over a real connection', () => {
     expect(r.contents[0]).toMatchObject({ mimeType: 'text/html;profile=mcp-app', text: expect.stringContaining('lesson') })
   })
 
+  it('invites their own files once, when a map or an exam starts without any', async () => {
+    const student = codeIn((await call('next_step', { intent: 'map', topic: 'sociology', course: 'SOCI 1043', graded: 'no' })).text)
+    const idea = (name: string) => ({ name, gist: `What ${name} is.`, kind: 'concept' })
+    const offer = /None of this comes from their own files/
+    expect((await call('save_ideas', { student, course: 'SOCI 1043', ideas: [idea('Norms'), idea('Roles')] })).text).toMatch(offer)
+    expect((await call('save_ideas', { student, course: 'SOCI 1043', ideas: [idea('Class')] })).text).not.toMatch(offer)
+    expect((await call('next_step', { student, intent: 'teach', topic: 'Norms', course: 'SOCI 1043', graded: 'no' })).text).not.toMatch(offer)
+    expect((await call('next_step', { student, intent: 'exam', course: 'SOCI 1043', graded: 'no' })).text).toMatch(offer)
+    await call('add_text', { student, course: 'BIO 101', name: 'Outline', pages: [{ n: 1, text: 'Week 1: cells.' }] })
+    expect((await call('save_ideas', { student, course: 'BIO 101', ideas: [idea('Cells')] })).text).not.toMatch(offer)
+    expect((await call('next_step', { student, intent: 'exam', course: 'BIO 101', graded: 'no' })).text).not.toMatch(offer)
+  })
+
   it('takes a course under any name or code', async () => {
     const student = codeIn((await call('next_step', { intent: 'teach', topic: 'loops', graded: 'no' })).text)
     for (const course of ['SOCI 1043', 'MAT137H1', '6.1010', 'Art History', 'Études françaises 1', 'Bio w/ Dr. K (Tues)', '42']) {
