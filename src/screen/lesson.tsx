@@ -10,7 +10,9 @@ import { VisualView } from './visuals/index.tsx'
 import './theme.css'
 
 type Open = Lesson & { ideas: { id: string; name: string }[]; cue?: { id: string; step?: string; frame?: number; set?: Record<string, number>; say?: string }; waiting: { question: string; answer?: string }[]; place?: string; hinted?: Record<string, number>; handedIn?: boolean }
-type Fetched = { rev: number; lesson?: Open; done?: { question: string; result: Result; helped: boolean; answer?: string; confidence?: 1 | 2 | 3 }[] }
+/** One of their lessons. The id is only there on their own computer. */
+type Line = { id?: string; title: string; course: string; state: 'open' | 'teacher' | 'done'; answered: number; of: number; kept: boolean; sheet: boolean; read: boolean }
+type Fetched = { shelf?: Line[]; rev: number; lesson?: Open; done?: { question: string; result: Result; helped: boolean; answer?: string; confidence?: 1 | 2 | 3 }[] }
 type Answered = { mark: { result: Result }; level?: string; due?: string; trace?: Trace }
 type Trace = { from: string; to: string; level: 'new' | 'learning' | 'practised' | 'proven' }
 
@@ -23,6 +25,7 @@ const questionsOf = (s: Step) => [s.question, s.rescue?.question].filter((q) => 
 function useLesson(id: string | undefined) {
   const [lesson, setLesson] = useState<Open>()
   const [known, setKnown] = useState<Record<string, Known>>({})
+  const [shelf, setShelf] = useState<Line[]>()
   const [problem, setProblem] = useState<string>()
   const rev = useRef<number>(undefined)
   const busyUntil = useRef(0)
@@ -44,6 +47,7 @@ function useLesson(id: string | undefined) {
         if (r.lesson) {
           pending = !r.lesson.complete || r.lesson.waiting.length > 0
           setLesson(r.lesson)
+          setShelf(r.shelf)
           setKnown((old) => merge(old, r.lesson!, r.done ?? []))
         }
       } catch (error) {
@@ -58,7 +62,7 @@ function useLesson(id: string | undefined) {
     window.addEventListener('blur', expectNews)
     return () => { stopped = true; window.removeEventListener('blur', expectNews); clearTimeout(timer); for (const e of ['pointerdown', 'keydown'] as const) window.removeEventListener(e, touch) }
   }, [id, expectNews])
-  return { lesson, known, setKnown, problem, expectNews }
+  return { lesson, shelf, known, setKnown, problem, expectNews }
 }
 
 /** Joins the saved answers with what this screen already knows. Several tries at one question count as one that needed help. */
@@ -78,10 +82,45 @@ function merge(old: Record<string, Known>, lesson: Open, done: NonNullable<Fetch
 /** A very long answer is saved shortened, and then it cannot be shown again. */
 const parsed = (s = '') => { try { return JSON.parse(s) as unknown } catch { return undefined } }
 
+/** A lesson opened from the list replaces it, and Back returns to a fresh list. */
 function App({ id, big }: { id: string | undefined; big: boolean }) {
-  const { lesson, known, setKnown, problem, expectNews } = useLesson(id)
+  const [inside, setInside] = useState<string>()
+  const back = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (inside) back.current?.focus() }, [inside])
+  return <>
+    {inside && <button ref={back} className="quiet" onClick={() => setInside(undefined)}>Back to my lessons</button>}
+    <Board key={inside ?? id} id={inside ?? id} big={big} onOpen={setInside} />
+  </>
+}
+
+const standing = (l: Line) => l.sheet ? 'Cheat sheet' : l.state === 'teacher' ? 'With your teacher' : l.state === 'done' ? (l.kept ? 'Done, kept' : 'Done') : l.answered ? `${l.answered} of ${l.of} ${l.read ? 'read' : 'answered'}` : 'Not started'
+
+function Shelf({ lines, onOpen }: { lines: Line[]; onOpen: (id: string) => void }) {
+  const [told, setTold] = useState<string>()
+  const open = async (l: Line) => {
+    if (l.id) { tell(`The student opened "${l.title}" from their lessons (lesson ${l.id}).`); return onOpen(l.id) }
+    const words = `Open my lesson "${l.title}" in ${l.course}.`
+    setTold((await say(words)) ? 'Asked. It opens in the chat.' : `Say this in the chat: ${words}`)
+  }
+  return (
+    <main className="shelf">
+      <h1>My lessons</h1>
+      {told && <p className="quiet-text" role="status">{told}</p>}
+      {[...Map.groupBy(lines, (l) => l.course)].map(([course, list]) => (
+        <section key={course}>
+          <h2 dir="auto">{course}</h2>
+          <ul>{[...list].sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done')).map((l, i) => <li key={l.id ?? i}><button className="option" onClick={() => open(l)}><Text as="span">{l.title}</Text><span className="standing">{standing(l)}</span></button></li>)}</ul>
+        </section>
+      ))}
+    </main>
+  )
+}
+
+function Board({ id, big, onOpen }: { id: string | undefined; big: boolean; onOpen: (id: string) => void }) {
+  const { lesson, shelf, known, setKnown, problem, expectNews } = useLesson(id)
   if (problem) return <Message text={`${problem} Ask your teacher in the chat to show the lesson again.`} />
   if (!lesson) return <Message text="Your lesson is on its way." wait />
+  if (shelf) return <Shelf lines={shelf} onOpen={onOpen} />
   if (lesson.purpose === 'sheet' || (lesson.steps.length > 1 && lesson.steps.every((s) => s.kind === 'recap'))) return <Sheet lesson={lesson} big={big} />
   const code = /^[a-z]{2,3}(-[a-z0-9]+)*$/i.exec(lesson.language ?? '')?.[0]
   return <Language value={code}><Walk key={lesson.id} lesson={lesson} known={known} setKnown={setKnown} expectNews={expectNews} big={big} /></Language>
@@ -363,7 +402,7 @@ function End({ lesson, known, expectNews, onGo }: { lesson: Open; known: Record<
 const root = createRoot(document.getElementById('root')!)
 let id: string | undefined
 let big = false
-const draw = () => root.render(<StrictMode><App id={id} big={big} /></StrictMode>)
+const draw = () => root.render(<StrictMode><App key={id} id={id} big={big} /></StrictMode>)
 draw()
 connect(
   (r) => { const found = read(r, 'lesson'); if (found) { id = found; draw() } else if (r.isError) root.render(<Message text="Nothing to show yet. Your teacher answers in the chat." />) },

@@ -110,7 +110,7 @@ Two fixes after someone tried it in the real chat. They were checked by the auto
 ### What this does not show
 One run per chat, with simulated students. It was not tried by real students or watched inside the real Claude app, and it does not show that anyone learns more.
 
-## One way in (1 January 2027, not published)
+## 0.3.0 (1 January 2027)
 
 The student says what is in front of them and ProfX picks the kind of help. Each kind now has a fixed result and one thing it must never do, and the build fails if one is missing.
 
@@ -130,7 +130,13 @@ The student says what is in front of them and ProfX picks the kind of help. Each
 | Course files were taken for the student's own draft or marked test | Only what they bring with the request counts as theirs |
 | A used hint was forgotten after a reload, and a written answer given again after the solution counted as alone | Both are remembered |
 
-419 unit tests and 49 screen tests passed (2 more only take pictures).
+430 unit tests passed. In the last full run of the screen tests on a busy laptop, 48 passed and 2 ran out of time at unrelated steps. Each of those two then passed when run alone. 2 more only take pictures.
+
+### Also new
+- **My lessons:** every lesson by course, with where it stands. On the student's own computer a tap opens it in place.
+- **A folder for each course**, only after a yes and only on their own computer. Files dropped in are read at the next step. Cheat sheets and kept lessons are saved there as pages to print.
+- The folder was tested with odd course names, links that lead elsewhere, network paths, a folder that was deleted, and files and pages the student had changed. Nothing of theirs was overwritten.
+- The packaged plugin did not start at first, although the tests on the source passed. Packaging now starts it and stops if it does not answer. It was then used once in an empty home folder: a file added, the folder made, a sheet saved.
 
 ### Not tested yet
 - Live chats. What was checked is which help the engine picks, not how well Claude then gives it, and not whether Claude always understands the request the same way.

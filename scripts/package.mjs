@@ -3,7 +3,9 @@
  *   npm run package                         plugin and desktop extension that run on this computer
  *   npm run package -- https://host/mcp     also a plugin that uses the hosted server, for chats in the browser and on phones
  */
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { zipSync } from 'fflate'
 
@@ -17,6 +19,12 @@ cpSync('dist/profx.js', 'plugin/server/profx.js')
 cpSync('dist/screens', 'plugin/server/screens', { recursive: true })
 // The server is an ES module, wherever it is unpacked.
 writeFileSync('plugin/server/package.json', json({ type: 'module' }))
+
+// The bundle can fail to start even when every test passes on the source, so the packaged server has to answer once.
+const hello = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'package', version: '1' } } }
+const home = mkdtempSync(join(tmpdir(), 'profx-package-'))
+const answer = execFileSync('node', ['plugin/server/profx.js', '--stdio'], { input: `${JSON.stringify(hello)}\n`, env: { ...process.env, PROFX_HOME: home }, timeout: 20_000, encoding: 'utf8' })
+if (!answer.includes('"serverInfo"')) throw new Error('The packaged server did not answer.')
 
 const about = JSON.parse(readFileSync('plugin/.claude-plugin/plugin.json', 'utf8'))
 rmSync('release', { recursive: true, force: true })

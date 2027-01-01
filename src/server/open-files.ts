@@ -11,13 +11,13 @@ import { readFile, type PdfLib } from '../shared/read-file.ts'
 // The packaged server is one file, so pdf.js cannot look for its worker next to it.
 ;(globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = pdfWorker
 
-const COURSE_FILES = new Set(['.pdf', '.pptx', '.docx', '.md', '.markdown', '.txt', '.csv', '.ipynb', '.html', '.py', '.java', '.c', '.h', '.cpp', '.js', '.ts', '.sql', '.r', '.hs', '.s', '.asm', '.tex'])
+export const COURSE_FILES = new Set(['.pdf', '.pptx', '.docx', '.md', '.markdown', '.txt', '.csv', '.ipynb', '.html', '.py', '.java', '.c', '.h', '.cpp', '.js', '.ts', '.sql', '.r', '.hs', '.s', '.asm', '.tex'])
 const MAX_FILES = 60
 /** Slide decks full of video are huge, but only their words are opened. */
 const MOST_BYTES = 1_000_000_000
 
 /** Documents only, inside the home folder, nothing hidden. A chat model asks for these paths, so they are not trusted. */
-async function allowed(path: string): Promise<string | undefined> {
+export async function allowed(path: string): Promise<string | undefined> {
   // A network path would send this computer's sign-in to whoever owns the address, so it is refused before it is touched.
   if (/^[\\/]{2}/.test(path.trim())) return undefined
   const real = await realpath(resolve(path)).catch(() => undefined)
@@ -40,7 +40,7 @@ async function collect(path: string, found: string[], depth = 0): Promise<void> 
   }
 }
 
-export async function openPaths(paths: string[]): Promise<{ files: ReadFile[]; notes: string[] }> {
+export async function openPaths(paths: string[]): Promise<{ files: ReadFile[]; notes: string[]; /** Where each file is, in the same order. */ from: string[] }> {
   const notes: string[] = []
   const found: string[] = []
   for (const path of paths) {
@@ -52,9 +52,14 @@ export async function openPaths(paths: string[]): Promise<{ files: ReadFile[]; n
   if (!list.length && !notes.length) notes.push('There were no course files there (PDF, PowerPoint, Word, Markdown, text, notebooks or code).')
   if (list.length > MAX_FILES) notes.push(`Only the first ${MAX_FILES} files were read. Add a smaller folder for the rest.`)
   const files: ReadFile[] = []
-  for (const path of list.slice(0, MAX_FILES)) {
+  const from: string[] = []
+  // One locked file, or one that is only in the cloud, must not stop the others.
+  for (const path of list.slice(0, MAX_FILES)) try {
     const { size } = await stat(path)
     files.push(size > MOST_BYTES ? { name: basename(path), kind: 'other', pages: [], warnings: ['too_large'] } : await readFile(basename(path), new Uint8Array(await readBytes(path)), pdf as unknown as PdfLib, MOST_BYTES))
+    from.push(path)
+  } catch {
+    notes.push(`"${basename(path)}" could not be read. It may be open in another program or only in the cloud.`)
   }
-  return { files, notes }
+  return { files, notes, from }
 }

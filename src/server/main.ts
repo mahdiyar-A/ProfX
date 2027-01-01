@@ -8,6 +8,8 @@ import { startHttp } from './http.ts'
 import { newCode, Room } from './room.ts'
 import { openStore } from './store.ts'
 import { buildServer } from './tools.ts'
+import { courseFolders } from './folder.ts'
+import { openPaths } from './open-files.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const screen = (name: string) => {
@@ -31,8 +33,8 @@ if (process.argv.includes('--stdio')) {
   const code = readFileSync(keep, 'utf8').trim()
   // The first start has a code but no record yet.
   await Room.start(store, code)
-  const { openPaths } = await import('./open-files.ts')
-  serveStdio(() => buildServer({ store, screens, local: { code, open: openPaths } }))
+  const folders = courseFolders(home)
+  serveStdio(() => buildServer({ store, screens, local: { code, open: openPaths, folders } }))
 } else {
   const store = await openStore(process.env.DATABASE_URL, db())
   const port = Number(process.env.PORT ?? 3000)

@@ -15,7 +15,7 @@ const page = readFileSync('tests/ui/host.html', 'utf8').replace(/<script.*<\/scr
 
 createServer(async (req, res) => {
   const url = new URL(req.url!, 'http://x')
-  if (url.pathname === '/mcp') return void req.pipe(request({ port: Number(process.env.PORT ?? 4310) + 1, host: '127.0.0.1', path: '/mcp', method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode!, r.headers); r.pipe(res) }))
+  if (url.pathname === '/mcp') return void req.pipe(request({ port: Number(process.env.PORT ?? 4310) + 1, host: '127.0.0.1', agent: false, path: '/mcp', method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode!, r.headers); r.pipe(res) }).on('error', () => res.destroy()))
   if (url.pathname === '/host.js') return void res.writeHead(200, { 'content-type': 'text/javascript' }).end(host)
   if (url.pathname === '/open') {
     const name = url.searchParams.get('lesson')!

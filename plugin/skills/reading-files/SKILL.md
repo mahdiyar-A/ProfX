@@ -11,6 +11,7 @@ The goal is not a summary. It is to know what this course wants the student to b
 ## Get the material in
 - One short page or a photo: read it yourself. If you want to highlight it, save the exact words with `add_text`.
 - Files: `add_files`. If the picker does not work, read what is attached to the chat and save it page by page with `add_text`.
+- On their own computer ProfX can keep a folder for each course. Offer it once, when the tool says so, and call `course_folder` only with their answer. Files they drop in there are read by themselves.
 - Copy exactly. Write [unclear] where you cannot read it, then ask for a closer photo of that part only.
 
 ## Read in layers, not front to back

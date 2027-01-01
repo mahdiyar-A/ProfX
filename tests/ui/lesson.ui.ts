@@ -187,6 +187,24 @@ test('reading opens where they stopped and is done at the end', async ({ page })
   await expect.poll(() => ask(page, 'show', { what: 'lessons' }), { timeout: 10_000 }).toMatch(/Something to read.*(done|finished|read)/i)
 })
 
+test('My lessons: a tap asks in a shared chat, and opens in place on their own computer', async ({ page }) => {
+  await open(page, 'blank')
+  const [lesson, list] = await page.evaluate(async () => [(window as any).result.structuredContent.lesson, ((await (window as any).client.callTool({ name: 'show', arguments: { student: (window as any).student, what: 'lessons' } })).structuredContent as any).lesson] as string[])
+  await page.goto(`/?again=${list}`)
+  const app = page.frameLocator('iframe')
+  await expect(app.getByRole('heading', { name: 'My lessons' })).toBeVisible()
+  await expect(app.getByRole('heading', { name: 'Test' })).toBeVisible()
+  await app.getByRole('button', { name: /blank.*Not started/i }).click()
+  expect((await messages(page)).at(-1)).toContain('Open my lesson "blank"')
+  expect((await new AxeBuilder({ page }).include('iframe').analyze()).violations).toEqual([])
+
+  await page.goto(`/?again=${list}&mine=${lesson}`)
+  await app.getByRole('button', { name: /blank/i }).click()
+  await expect(app.getByText('Water moves through a membrane by')).toBeVisible()
+  await button(app, 'Back to my lessons').click()
+  await expect(app.getByRole('heading', { name: 'My lessons' })).toBeVisible()
+})
+
 test('a hint stays open and counted after coming back', async ({ page }) => {
   let app = await open(page, 'blank')
   await button(app, 'Hint').click()

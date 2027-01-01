@@ -40,6 +40,8 @@ export type SavedLesson = Lesson & {
   place?: string
   /** They said to keep it after finishing. */
   kept?: boolean
+  /** The page with their lessons, for one course or all. On their own computer the list is read fresh each time it opens. */
+  shelf?: { course?: string; /** As it was then. A page that may be shared shows only this. */ lines: Omit<LessonLine, 'id'>[] }
   /** Answers in the student's own words, waiting for the teacher. */
   waiting: { question: string; answer: string; confidence?: 1 | 2 | 3; hints: number; helped: boolean }[]
   at: string
@@ -245,21 +247,35 @@ export class Room {
     return { files, relayed: new Set(saved.filter((f) => f.relayed).map((f) => f.name)) }
   }
 
-  async saveFile(file: ReadFile, course: string, relayed: boolean): Promise<{ file: SavedFile; note?: string }> {
-    const all = await this.files()
+  /** `instead`: an earlier version of the same file, which this one replaces under the same name. */
+  async saveFile(file: ReadFile, course: string, relayed: boolean, instead?: string): Promise<{ file: SavedFile; note?: string }> {
+    const before = await this.files()
+    const old = file.pages.length ? before.find((f) => f.id === instead) : undefined
+    const all = before.filter((f) => f !== old)
     const body = JSON.stringify(file.pages)
     // Two scans without text look the same from here, so then the name tells them apart.
     const id = createHash('sha256').update(file.pages.some((p) => p.text.trim()) ? body : `${file.name}:${body}`).digest('hex').slice(0, 24)
     const same = all.find((f) => f.id === id)
+    // Saved before the course was known. Now it is.
+    if (same?.course === 'General' && course !== 'General') {
+      const file = { ...same, course }
+      await this.store.put(this.owner, 'file', id, file, 'any')
+      return { file, note: `"${same.name}" was saved without a course and now belongs to "${course}".` }
+    }
     if (same) return { file: same, note: same.name === file.name ? `"${file.name}" was already saved.` : `"${file.name}" has the same content as "${same.name}", so it was saved once.` }
     if (all.length >= LIMIT.files) throw new Problem(`There is room for ${LIMIT.files} files. Remove some first.`)
     if ((await this.store.size(this.owner)) + body.length > LIMIT.bytes) throw new Problem('The space for this student is full. Remove some files first.')
     // Two different files can share a name, and quotes point at files by name.
-    let name = file.name
+    let name = old?.name ?? file.name
     for (let n = 2; all.some((f) => f.name === name); n++) name = file.name.replace(/(\.[^.]+)?$/, ` (${n})$1`)
     const saved: SavedFile = { id, name, kind: file.kind, warnings: file.warnings, course, relayed, pageCount: file.pages.length, images: 0, at: this.now() }
     await this.store.put(this.owner, 'pages', id, file.pages, 'any')
     await this.store.put(this.owner, 'file', id, saved, 'any')
+    if (old && old.id !== id) {
+      await this.store.remove(this.owner, 'file', old.id)
+      await this.store.remove(this.owner, 'pages', old.id)
+      for (let n = 1; n <= old.pageCount; n++) await this.store.remove(this.owner, 'image', `${old.id}/${n}`)
+    }
     return { file: saved }
   }
 
@@ -931,7 +947,7 @@ export class Room {
     }
     const title = what === 'lessons' ? 'My lessons' : what === 'notes' ? 'Your notes' : what === 'progress' ? 'What you know so far' : (course ?? 'Your map')
     const { steps: ready } = await this.settle(steps, { id: 'map', name: title }, new Set())
-    const lesson: SavedLesson = { id: `p-${newId(18)}`, title, purpose: 'show', steps: ready, complete: true, course: course ?? 'General', ideas: [], waiting: [], at: this.now() }
+    const lesson: SavedLesson = { ...(what === 'lessons' && { shelf: { ...(course && { course }), lines: (await this.lessonLines(course)).map(({ id: _, ...l }) => l) } }), id: `p-${newId(18)}`, title, purpose: 'show', steps: ready, complete: true, course: course ?? 'General', ideas: [], waiting: [], at: this.now() }
     await this.keepLesson(lesson)
     return lesson
   }
