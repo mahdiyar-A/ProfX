@@ -486,8 +486,9 @@ export class Room {
     const have = minutesLeft({ ...time, now: this.now() })
     const plan = planPath(ideas, attempts, this.now(), Number.isFinite(have) ? have : undefined)
     const name = (id: string) => ideas.find((i) => i.id === id)?.name ?? id
-    const today = time.deadline ? planToday(ideas, attempts, this.now(), daysTo(time.deadline, this.now()), time.minutes) : []
-    return { ...(today.length && { today: today.map(name) }), path: plan.path.map(name), leftOut: plan.leftOut.map((l) => ({ idea: name(l.idea), why: l.why })), minutes: plan.minutes, ...(Number.isFinite(have) && { have: Math.round(have) }) }
+    const days = time.deadline ? daysTo(time.deadline, this.now()) : 0
+    const today = days ? planToday(ideas, attempts, this.now(), days, time.minutes) : []
+    return { ...(today.length && { today: today.map(name), last: days === 1 }), path: plan.path.map(name), leftOut: plan.leftOut.map((l) => ({ idea: name(l.idea), why: l.why })), minutes: plan.minutes, ...(Number.isFinite(have) && { have: Math.round(have) }) }
   }
 
   // -------------------------------------------------------------- lessons

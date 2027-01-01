@@ -126,7 +126,7 @@ describe('near an exam', () => {
     s.wait(20)
     const day = await s.next('teach')
     expect(day).toMatchObject({ kind: 'review', idea: 'main' })
-    expect((await (await s.room()).plan('C')).today).toEqual(['Main'])
+    expect(await (await s.room()).plan('C')).toMatchObject({ today: ['Main'], last: true })
     await s.answer(await s.open(typed('Main')), 0, true)
     expect(await s.next('teach')).toMatchObject({ rule: 'last day done', kind: 'wrap_up' })
     expect((await s.next('teach', { idea: 'Old' })).idea).toBe('old')
@@ -241,6 +241,24 @@ describe('over the tools', () => {
     expect(exam).toContain('Said not to be on it: Genetics')
     expect(exam).not.toMatch(/Genetics: (high|medium|low)/)
     expect(exam).toMatch(/Path .*Cells → Genetics/)
+  })
+  it('the day before, the stop names nothing new to go on with', async () => {
+    const student = await begin('Econ', [{ name: 'Elasticity', gist: 'g' }, { name: 'Surplus', gist: 'g' }])
+    for (const n of [1, 2, 3]) {
+      if (n === 3) time += 20 * HOUR
+      await call('grade_answer', { student, idea: 'Elasticity', asked: `q${n}`, answer: 'a', covered: [true], alone: true })
+    }
+    const stop = (await call('next_step', { student, intent: 'catchup', course: 'Econ', about: { deadline: new Date(time + 20 * HOUR).toISOString() } })).text
+    expect(stop).toContain('NEXT MOVE: wrap_up')
+    expect(stop).not.toMatch(/Surplus|take it next/)
+  })
+  it('asked what to study in words that name no idea, it points to the next exam', async () => {
+    const student = await begin('Chem', [{ name: 'Atoms', gist: 'g' }, { name: 'Bonds', gist: 'g' }])
+    await call('next_step', { student, intent: 'teach', course: 'Chem', about: { deadline: new Date(time + 30 * HOUR).toISOString() } })
+    time += HOUR
+    expect((await call('next_step', { student, intent: 'resume', topic: 'what to study now' })).text).toContain('Next exam: Chem.')
+    time += HOUR
+    expect((await call('next_step', { student, intent: 'teach', topic: 'Bonds' })).text).not.toContain('Next exam')
   })
   it('names the course it chose when none was named', async () => {
     const student = await begin('History', [{ name: 'War', gist: 'g' }])

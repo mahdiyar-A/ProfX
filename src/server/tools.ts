@@ -85,7 +85,7 @@ function moveText(move: Move, about = move.idea, waiting?: number | false): stri
     move.never.length && `Never: ${move.never.join(' ')}`,
     move.steps.length && `Steps to use, in order, spread over the next messages when they are more than the size below: ${move.steps.join(', ')}`,
     move.visuals.length && `Visuals that fit: ${move.visuals.join(' or ')}. Pick one, or none if words are enough.`,
-    waiting !== false && move.steps.length && size(waiting, move.steps.length),
+    waiting !== false && move.steps.length && (move.kind === 'wrap_up' ? 'Size: a few lines in the chat. Name no new idea as the next thing, also if you promised one: it waits until they ask.' : size(waiting, move.steps.length)),
   ].filter(Boolean).join('\n')
 }
 
@@ -154,6 +154,8 @@ export function buildServer(setup: Setup): McpServer {
     // Nothing named: the course whose exam comes first.
     const first = !given.course && !given.topic && !given.idea && !given.lesson && !given.has_material && !given.about && ['teach', 'catchup', 'unclear'].includes(given.intent) ? await room.nearestExam() : undefined
     const a = await named(room, first ? { ...given, course: first } : given)
+    const about = keyOf(given.topic ?? '')
+    const soonest = about && !given.course && !given.idea && !given.lesson && !given.has_material && !given.about && !(await room.ideas()).some((i) => [i.name, ...i.also].some((n) => keyOf(n) === about)) ? await room.nearestExam() : undefined
     const { deadline, ...facts } = a.about ?? {}
     if (a.about) await room.learnAbout(facts, a.course)
     const profile = await room.about(a.course)
@@ -191,6 +193,7 @@ export function buildServer(setup: Setup): McpServer {
     return text([
       !setup.local && `student: ${room.code}${a.student ? '' : '  (new. Pass it in every ProfX call. Tell the student once: "Save this code to pick up where you left off in another chat.")'}`,
       first && `Course: ${first}, because its exam comes first. Say so, and switch if they meant something else.`,
+      soonest && `Next exam: ${soonest}. If they did not say what they want to study, start there: call next_step again with that course, and say why.`,
       moveText(move, focus?.name, ['quiz', 'exam', 'cheat_sheet'].includes(move.kind) ? false : unanswered),
       focus?.mistakes.length && `Mistakes people make here: ${focus.mistakes.map((m) => `"${m.wrong}" (really: ${m.fix})`).join('; ')}`,
       focus?.quotes.length && `In their files: ${focus.quotes.slice(0, 4).map((q) => `${q.file} p.${q.page} "${q.text.slice(0, 160)}"`).join('; ')}`,
@@ -202,7 +205,8 @@ export function buildServer(setup: Setup): McpServer {
       weak.mistakes.length && `Mistakes that come back: ${weak.mistakes.slice(0, 5).map((m) => `"${m.mistake}" ×${m.times}`).join(', ')}`,
       weak.sure.of > 2 && `When they say certain, they are right ${weak.sure.right} of ${weak.sure.of} times.`,
       weak.sureButWrong.length && `Sure but wrong: ${weak.sureButWrong.slice(0, 5).join(', ')}`,
-      plan?.path.length && `Path (about ${plan.minutes}${plan.have ? ` of about ${plan.have}` : ''} min): ${plan.path.slice(0, 15).join(' → ')}${plan.leftOut.length ? `. Left out: ${plan.leftOut.slice(0, 8).map((l) => `${l.idea} (${l.why})`).join(', ')}` : ''}${plan.have && plan.have - plan.minutes > 30 ? '. Give the rest of the time to practice questions, their mistakes and a break' : ''}`,
+      // The day before, a list of new ideas would pull them back in.
+      plan?.path.length && !plan.last && `Path (about ${plan.minutes}${plan.have ? ` of about ${plan.have}` : ''} min): ${plan.path.slice(0, 15).join(' → ')}${plan.leftOut.length ? `. Left out: ${plan.leftOut.slice(0, 8).map((l) => `${l.idea} (${l.why})`).join(', ')}` : ''}${plan.have && plan.have - plan.minutes > 30 ? '. Give the rest of the time to practice questions, their mistakes and a break' : ''}`,
       plan?.today && !stopped && `Today: ${plan.today.map((n) => (shown.includes(n) ? `${n} (quick review)` : n)).join(', ')}`,
       ...exam,
       sheet.length && `Worth its space, best first: ${sheet.map((i) => { const more = [i.solid && 'solid', i.missed && 'a mistake to watch', i.neededBy.length && `keep: needed by ${i.neededBy.slice(0, 3).join(' and ')}`].filter(Boolean).join('; '); return i.name + (more && ` (${more})`) }).join(', ')}${progress.length > sheet.length ? `. ${progress.length - sheet.length} more on the map are not listed` : ''}`,
