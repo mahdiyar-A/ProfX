@@ -62,11 +62,11 @@ test('a whole lesson, with mistakes, ends with an honest result the teacher also
   await app.getByRole('textbox').fill('Because loss means the queue is full')
   await button(app, 'Send to my teacher').click()
   await expect(app.getByText('Your teacher reads it')).toBeVisible()
-  expect((await messages(page)).at(-1)).toContain('loss means the queue is full')
+  await expect.poll(async () => (await messages(page)).at(-1)).toContain('loss means the queue is full')
   await button(app, 'Continue').click()
   await expect(app.getByRole('heading', { level: 1 })).toHaveText('0 of 3 on your own')
   await button(app, 'What next?').click()
-  expect((await messages(page)).at(-1)).toContain('What should I do next?')
+  await expect.poll(async () => (await messages(page)).at(-1)).toContain('What should I do next?')
 
   const plan = await ask(page, 'next_step', { intent: 'teach', course: 'Test' })
   expect(plan).toMatch(/mixes up loss and success/)
@@ -195,7 +195,7 @@ test('My lessons: a tap asks in a shared chat, and opens in place on their own c
   await expect(app.getByRole('heading', { name: 'My lessons' })).toBeVisible()
   await expect(app.getByRole('heading', { name: 'Test' })).toBeVisible()
   await app.getByRole('button', { name: /blank.*Not started/i }).click()
-  expect((await messages(page)).at(-1)).toContain('Open my lesson "blank"')
+  await expect.poll(async () => (await messages(page)).at(-1)).toContain('Open my lesson "blank"')
   expect((await new AxeBuilder({ page }).include('iframe').analyze()).violations).toEqual([])
 
   await page.goto(`/?again=${list}&mine=${lesson}`)
@@ -222,7 +222,7 @@ test('an exam with an open question gives no answers away', async ({ page }) => 
   await expect(app.getByText('One question is still open')).toBeVisible()
   await expect(app.getByText('A loss is read as a sign')).toHaveCount(0)
   await button(app, 'Hand in with blanks').click()
-  expect((await messages(page)).at(-1)).toContain('leave the rest blank')
+  await expect.poll(async () => (await messages(page)).at(-1)).toContain('leave the rest blank')
 })
 
 test('an answer given while offline is kept and saved later', async ({ page }) => {
