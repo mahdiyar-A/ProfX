@@ -243,6 +243,8 @@ test('only the student code deletes everything', async ({ page }) => {
 for (const name of [...Object.keys(LESSONS), 'files']) {
   test(`${name}: fits a small phone and passes the accessibility rules`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 700 })
+    // A step that is still fading in has too little contrast for a moment.
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     const app = await open(page, name)
     await app.locator('main:not(.message)').waitFor()
     await page.waitForTimeout(250)

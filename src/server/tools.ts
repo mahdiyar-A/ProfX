@@ -324,7 +324,7 @@ export function buildServer(setup: Setup): McpServer {
     inputSchema: z.object({
       student, course: course.unwrap().describe('The same course name as in next_step'),
       searched: z.boolean().describe('True once you did the search, also when it found nothing. False for a hint from the student. False with no findings: they do not want a search'),
-      findings: z.array(FindingInput).max(20),
+      findings: z.array(FindingInput).max(20).default([]),
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   }, (given) => safely(async () => {

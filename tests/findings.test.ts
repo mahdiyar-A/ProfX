@@ -40,9 +40,13 @@ describe('weighing', () => {
     expect(names(files)).toEqual(['exam', 'rumour'])
     for (const base of [0.1, 0.5, 0.9]) expect(names(withFindings([idea('rumour', base), idea('exam', base)], [found('exam', 'past_exam'), found('rumour', 'tip')]))[0]).toBe('exam')
   })
-  it('does not count the same past exam twice, never lowers, and keeps every idea', () => {
-    const counted = idea('a', 0.5, {}, ['it is in 2 past exams'])
-    expect(withFindings([counted], [found('a', 'past_exam')])[0]).toEqual(counted)
+  it('does not rank a topic lower because the past exam was also read from a file', () => {
+    const ideas = [idea('named', 0.5, {}, ['it is in 1 past exam']), idea('asked', 0.4), idea('basic', 0.7)]
+    const after = withFindings(ideas, [found('named', 'past_exam'), found('asked', 'past_exam')])
+    expect(names(after)).toEqual(['named', 'asked', 'basic'])
+    expect(after[0]!.importance.reasons).toEqual(['it is in 1 past exam'])
+  })
+  it('never lowers, and keeps every idea', () => {
     const ideas = [idea('a', 1), idea('b', 0.4), idea('c', 0)]
     const after = withFindings(ideas, [found('a', 'tip'), found('b', 'review'), found('not on the map', 'professor'), found(undefined, 'professor')])
     expect(after).toHaveLength(3)
@@ -275,6 +279,7 @@ describe('through the real tools', () => {
     await call('save_ideas', { student, course: 'Nets', ideas: [{ name: 'Loss', gist: 'g' }, { name: 'Delay', gist: 'g', kind: 'formula' }, { name: 'Queue', gist: 'g', needs: ['Delay'] }] })
     expect((await call('save_findings', { student, course: 'nets', searched: true, findings: [{ idea: 'Loss', says: 'Know loss well', from: 'professor' }] })).error).toBe(true)
     expect((await call('save_findings', { student, searched: true, findings: [] })).error).toBe(true)
+    expect((await call('save_findings', { student, course: 'Another', searched: false })).error).toBe(false)
     const saved = await call('save_findings', { student, course: 'nets', searched: true, findings: [
       { idea: 'Loss', says: 'Know loss\nwell', from: 'professor', where: 'in class' },
       { idea: 'Jitter', says: 'maybe', from: 'tip', where: 'a classmate' },

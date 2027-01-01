@@ -42,12 +42,13 @@ export function withFindings(ideas: readonly Idea[], findings: readonly Finding[
   const moved = ideas.map((idea) => {
     const { score, reasons } = idea.importance
     const keys = new Set([idea.id, ...[idea.name, ...idea.also].map(keyOf)])
-    const about = named.filter(({ f, key }) => keys.has(key) && !(f.from === 'past_exam' && counted(idea))).map(({ f }) => f).sort((a, b) => strength(b) - strength(a))
+    const about = named.filter(({ key }) => keys.has(key)).map(({ f }) => f).sort((a, b) => strength(b) - strength(a))
     const best = about[0]
     return {
       idea, score,
       to: best ? score + (1 - score) * strength(best) : score,
-      reasons: [...new Set([...about.map((f) => SOURCES[f.from].why), ...reasons])],
+      // The files already say so, and with the number of exams.
+      reasons: [...new Set([...about.filter((f) => !(f.from === 'past_exam' && counted(idea))).map((f) => SOURCES[f.from].why), ...reasons])],
       proof: SURE.slice(0, 2).some(([, r]) => reasons.some((x) => r.test(x))) || (!!best && !isHint(best.from)),
       hint: !!best && isHint(best.from),
     }
