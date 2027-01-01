@@ -164,6 +164,7 @@ export function buildServer(setup: Setup): McpServer {
     const [progress, files, current, weak] = await Promise.all([room.progress(a.course), room.filesFor(a.course), room.student(), room.weakSpots(a.course)])
     const shown = progress.filter((p) => p.level === 'practised' || p.level === 'proven').map((p) => p.name)
     const plan = ['catchup', 'exam', 'resume', 'teach', 'map'].includes(a.intent) && progress.length > 1 ? await room.plan(a.course) : undefined
+    const waits = plan?.path.filter((n) => !plan.today?.includes(n) && !shown.includes(n)) ?? []
     // They came back and only want to go on. Someone who names a topic is not sent back to an old lesson.
     const back = a.intent === 'resume' || (a.intent === 'teach' && !a.topic && !a.idea && !a.lesson && !a.has_material && !current.recent.slice(0, -1).some((m) => Date.parse(m.at) > Date.parse(room.now()) - 30 * 60_000))
     const unfinished = back ? await room.unfinished(a.course) : []
@@ -205,7 +206,8 @@ export function buildServer(setup: Setup): McpServer {
       weak.mistakes.length && `Mistakes that come back: ${weak.mistakes.slice(0, 5).map((m) => `"${m.mistake}" ×${m.times}`).join(', ')}`,
       weak.sure.of > 2 && `When they say certain, they are right ${weak.sure.right} of ${weak.sure.of} times.`,
       weak.sureButWrong.length && `Sure but wrong: ${weak.sureButWrong.slice(0, 5).join(', ')}`,
-      // The day before, a list of new ideas would pull them back in.
+      // The day before, new ideas wait. Said openly, or the teacher fills the gap.
+      plan?.last && waits.length && `Never shown yet: ${waits.slice(0, 6).join(', ')}${waits.length > 6 ? ` and ${waits.length - 6} more` : ''}. The exam is tomorrow, so these wait. Tell them that now. Teach one only if they pick it, never as your own next step.`,
       plan?.path.length && !plan.last && `Path (about ${plan.minutes}${plan.have ? ` of about ${plan.have}` : ''} min): ${plan.path.slice(0, 15).join(' → ')}${plan.leftOut.length ? `. Left out: ${plan.leftOut.slice(0, 8).map((l) => `${l.idea} (${l.why})`).join(', ')}` : ''}${plan.have && plan.have - plan.minutes > 30 ? '. Give the rest of the time to practice questions, their mistakes and a break' : ''}`,
       plan?.today && !stopped && `Today: ${plan.today.map((n) => (shown.includes(n) ? `${n} (quick review)` : n)).join(', ')}`,
       ...exam,

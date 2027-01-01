@@ -242,15 +242,21 @@ describe('over the tools', () => {
     expect(exam).not.toMatch(/Genetics: (high|medium|low)/)
     expect(exam).toMatch(/Path .*Cells → Genetics/)
   })
-  it('the day before, the stop names nothing new to go on with', async () => {
+  it('the day before, it says what has to wait and starts none of it', async () => {
     const student = await begin('Econ', [{ name: 'Elasticity', gist: 'g' }, { name: 'Surplus', gist: 'g' }])
-    for (const n of [1, 2, 3]) {
-      if (n === 3) time += 20 * HOUR
-      await call('grade_answer', { student, idea: 'Elasticity', asked: `q${n}`, answer: 'a', covered: [true], alone: true })
+    for (const n of [1, 2]) {
+      await call('grade_answer', { student, idea: 'Elasticity', asked: `q${n}`, answer: `a${n}`, covered: [true], alone: true })
     }
-    const stop = (await call('next_step', { student, intent: 'catchup', course: 'Econ', about: { deadline: new Date(time + 20 * HOUR).toISOString() } })).text
+    const ask = async (more = {}) => (await call('next_step', { student, intent: 'catchup', course: 'Econ', ...more })).text
+    time += 20 * HOUR
+    const first = await ask({ about: { deadline: new Date(time + 24 * HOUR).toISOString() } })
+    expect(first).toContain('NEXT MOVE: review on "Elasticity"')
+    expect(first).toContain('Never shown yet: Surplus.')
+    await call('grade_answer', { student, idea: 'Elasticity', asked: 'q3', answer: 'a', covered: [true], alone: true })
+    const stop = await ask()
     expect(stop).toContain('NEXT MOVE: wrap_up')
-    expect(stop).not.toMatch(/Surplus|take it next/)
+    expect(stop).toContain('Never shown yet: Surplus.')
+    expect(stop).not.toMatch(/Path|take it next/)
   })
   it('asked what to study in words that name no idea, it points to the next exam', async () => {
     const student = await begin('Chem', [{ name: 'Atoms', gist: 'g' }, { name: 'Bonds', gist: 'g' }])
