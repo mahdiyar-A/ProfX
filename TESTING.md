@@ -130,7 +130,7 @@ The student says what is in front of them and ProfX picks the kind of help. Each
 | Course files were taken for the student's own draft or marked test | Only what they bring with the request counts as theirs |
 | A used hint was forgotten after a reload, and a written answer given again after the solution counted as alone | Both are remembered |
 
-430 unit tests passed. In the last full run of the screen tests on a busy laptop, 48 passed and 2 ran out of time at unrelated steps. Each of those two then passed when run alone. 2 more only take pictures.
+430 unit tests passed. All 50 screen tests passed on GitHub's machine (2 more only take pictures). On a busy laptop 2 of the 50 ran out of time, and each passed when run alone.
 
 ### Also new
 - **My lessons:** every lesson by course, with where it stands. On the student's own computer a tap opens it in place.
