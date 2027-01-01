@@ -201,7 +201,7 @@ function StepView({ step, lesson, known, trace, big, cue, onTry, onOver, onConti
       {trace && settled && <Root trace={trace} lesson={lesson} expectNews={expectNews} />}
       <Sources list={[...step.sources, ...(settled ? (q?.sources ?? []) : [])].filter((s) => step.visual?.type !== 'page' || s.file !== step.visual.file || s.page !== step.visual.page)} lesson={lesson.id} />
       <div className="foot">
-        {!exam && step.visual?.type !== 'map' && <More step={step} lesson={lesson} expectNews={expectNews} />}
+        {!exam && step.visual?.type !== 'map' && <More key={step.question?.id ?? step.say} step={step} lesson={lesson} expectNews={expectNews} />}
         {onContinue && settled && <button className={main ? 'main' : 'soft'} onClick={onContinue}>Continue</button>}
       </div>
     </article>
@@ -273,9 +273,9 @@ function More({ step, lesson, expectNews }: { step: Step; lesson: Open; expectNe
   const [open, setOpen] = useState(false)
   const [ask, setAsk] = useState('')
   const [told, setTold] = useState<string>()
-  const send = async (words: string) => {
+  const send = async (words: string, then = 'Asked. It will appear here in a moment.') => {
     const message = `${words}\n\n(ProfX lesson ${lesson.id}, step ${step.id}: "${(step.question?.ask ?? step.say).slice(0, 120)}")`
-    setTold((await say(message)) ? 'Asked. The answer comes in the chat, or right here.' : `Say this in the chat: ${words}`)
+    setTold((await say(message)) ? then : `Say this in the chat: ${words}`)
     setOpen(false)
     setAsk('')
     expectNews()
@@ -296,7 +296,7 @@ function More({ step, lesson, expectNews }: { step: Step; lesson: Open; expectNe
           <button className="soft" onClick={() => send('Explain this step more simply.')}>Simpler</button>
           <button className="soft" onClick={() => send('Show me another example of this.')}>Another example</button>
           <button className="soft" onClick={keep}>Save to notes</button>
-          <form onSubmit={(e) => { e.preventDefault(); if (ask.trim()) void send(ask.trim()) }}>
+          <form onSubmit={(e) => { e.preventDefault(); if (ask.trim()) void send(ask.trim(), 'Asked. The answer comes in the chat, or right here.') }}>
             <input dir="auto" value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask about this step" aria-label="Ask about this step" maxLength={500} />
             <button className="soft" disabled={!ask.trim()}>Ask</button>
           </form>

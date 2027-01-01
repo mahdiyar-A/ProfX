@@ -106,10 +106,13 @@ describe('over a real connection', () => {
     const said = await call('next_step', { student, intent: 'teach', topic: 'congestion control', lesson })
     expect(said.text.match(/mixes up loss and success/g)!.length).toBeGreaterThan(0)
     expect(said.text).toContain('×1')
+    expect(said.text).toMatch(/the board has to change[\s\S]*Finish this lesson/)
     expect(said.text).toContain('Sure but wrong')
 
     const changed = await call('change_lesson', { student, lesson, add: [{ kind: 'teachback', say: 'Teach me.', question: { ask: 'Why does TCP slow down?', because: 'b', newContext: true, answer: { type: 'explain', points: ['Loss means full', 'Less traffic clears it'] } } }], cue: { step: first.id, say: 'Look here again.' } })
     expect(changed.text).toContain('4 steps')
+    expect(changed.text).toContain(`call show (what: "lesson", lesson: "${lesson}")`)
+    expect((await call('show', { student, what: 'lesson', lesson })).data).toEqual({ lesson })
     const now = await call('get_lesson', { lesson })
     expect(now.data.lesson.cue).toMatchObject({ step: first.id })
     expect(now.data.done).toHaveLength(1)
