@@ -24,15 +24,20 @@ type Props = {
   /** The question is finished here, also when the student gave up on it. */
   onOver: () => void
   onStuck?: (() => void) | undefined
+  /** Hints opened on an earlier visit. They stay open and stay counted. */
+  used?: number | undefined
+  onHint?: ((count: number) => void) | undefined
 }
 
 /** Answers not sent yet, so a look at another step does not lose what was typed. */
 const drafts = new Map<string, unknown>()
+const opened = new Map<string, number>()
 
-export function QuestionView({ q, kind, known, exam, helped, onTry, onOver, onStuck }: Props) {
+export function QuestionView({ q, kind, known, exam, helped, onTry, onOver, onStuck, used = 0, onHint }: Props) {
   const [value, setDraft] = useState<unknown>(() => (known?.over || known?.waiting ? known.given : drafts.get(q.id!)))
   const setValue = (v: unknown) => { drafts.set(q.id!, v); setDraft(v) }
-  const [hints, setHints] = useState(0)
+  const [hints, setShownHints] = useState(() => Math.min(q.hints.length, Math.max(used, opened.get(q.id!) ?? 0)))
+  const setHints = (n: number) => { opened.set(q.id!, n); setShownHints(n); onHint?.(n) }
   const [tries, setTries] = useState<Try[]>([])
   const [checked, setChecked] = useState(false)
   const [note, setNote] = useState('')

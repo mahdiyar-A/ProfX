@@ -32,7 +32,7 @@ describe('a long, messy session', () => {
     const soc = await s.open('Sociology', check('Anomie', 3))
     expect((await s.next('teach', { course: 'Sociology', topic: 'Anomie', noticed: ['changed_topic'] })).idea).toBe('anomie')
     for (let i = 0; i < 2; i++) { await s.answer(soc, i, true); await s.next('teach', { lesson: soc }) }
-    expect(await s.next('resume', { course: 'Networks' })).toMatchObject({ rule: 'where they stopped', idea: 'congestion' })
+    expect(await s.next('resume', { course: 'Networks' })).toMatchObject({ rule: 'questions passed over', idea: 'congestion' })
     expect((await s.next('teach', { lesson: net })).idea).toBe('congestion')
     expect((await s.next('resume')).idea).toBe('anomie')
   })
@@ -101,7 +101,7 @@ describe('a long, messy session', () => {
     await s.answer(top, 0, false)
     s.wait(24 * 21)
     expect(await s.next('resume')).toMatchObject({ kind: 'review' })
-    expect(await s.next('resume')).toMatchObject({ rule: 'where they stopped', idea: 'top' })
+    expect(await s.next('resume')).toMatchObject({ rule: 'questions passed over', idea: 'top' })
     expect(await (await s.room()).unfinished()).toEqual([{ id: top, title: 'L', course: 'C', answered: 1, of: 4 }])
   })
 

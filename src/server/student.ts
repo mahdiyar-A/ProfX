@@ -17,6 +17,8 @@ export type Attempt = {
   newContext: boolean
   guessable: boolean
   answer?: string
+  /** What the idea was shown with, such as a graph or traced code. */
+  visual?: string
   /** From seeing the question to answering it, when the screen knows. */
   seconds?: number
 }
@@ -105,4 +107,39 @@ export function calibration(attempts: readonly Attempt[]): Record<1 | 2 | 3, { r
 export function falseConfidence(attempts: readonly Attempt[]): Attempt[] {
   const sorted = [...attempts].sort((a, b) => a.at.localeCompare(b.at))
   return sorted.filter((a, i) => a.confidence === 3 && a.result === 'wrong' && !sorted.slice(i + 1).some((b) => b.idea === a.idea && b.result === 'right' && alone(b)))
+}
+
+/** Enough answers to call something a habit and not a bad evening. */
+const ENOUGH = 8
+type Habit = 'hints' | 'rushes' | 'doubts' | 'visual'
+
+/** How someone works, read from their last answers. Each line carries its evidence. */
+function habits(attempts: readonly Attempt[]): Partial<Record<Habit, string>> {
+  const last = [...attempts].sort((a, b) => a.at.localeCompare(b.at)).slice(-40)
+  if (last.length < ENOUGH) return {}
+  const out: Partial<Record<Habit, string>> = {}
+  const hinted = last.filter((a) => a.hints > 0).length
+  if (hinted * 2 >= last.length) out.hints = `takes a hint early (${hinted} of the last ${last.length}): ask for their own first step before you help`
+  const fast = last.filter((a) => a.result === 'wrong' && tooFast(a)).length
+  if (fast >= 3 && fast * 5 >= last.length) out.rushes = `answers before reading (${fast} of the last ${last.length} wrong in under ${TOO_FAST} seconds): ask for a first step, not a pick`
+  const guesses = last.filter((a) => a.confidence === 1)
+  const good = guesses.filter((a) => a.result === 'right').length
+  if (guesses.length >= 4 && good * 3 >= guesses.length * 2) out.doubts = `knows more than they think (${good} of ${guesses.length} guesses were right): point at that evidence`
+  const by = [...Map.groupBy(last.filter((a) => a.visual), (a) => a.visual!)].filter(([, list]) => list.length >= 5)
+    .map(([visual, list]) => ({ visual, of: list.length, right: list.filter((a) => a.result === 'right' && alone(a)).length })).sort((a, b) => b.right / b.of - a.right / a.of)
+  const [best, worst] = [by[0], by.at(-1)]
+  if (best && worst && best.right / best.of - worst.right / worst.of >= 0.3) out.visual = `does better after "${best.visual}" visuals (${best.right} of ${best.of} right alone) than after "${worst.visual}" (${worst.right} of ${worst.of})`
+  return out
+}
+
+/**
+ * What belongs to the person, and what shows only in one course.
+ * Something seen in a single course says more about that course, so it is not carried into the others.
+ */
+export function studyHabits(attempts: readonly Attempt[], coursesOf: (idea: string) => readonly string[], course?: string): { person: string[]; here: string[] } {
+  const courses = [...new Set(attempts.flatMap((a) => coursesOf(a.idea)))]
+  const each = courses.map((c) => attempts.filter((a) => coursesOf(a.idea).includes(c))).filter((list) => list.length >= ENOUGH).map(habits)
+  const person = Object.entries(habits(attempts)).filter(([h]) => each.length < 2 || each.filter((e) => e[h as Habit]).length >= 2)
+  const here = course ? Object.entries(habits(attempts.filter((a) => coursesOf(a.idea).includes(course)))) : []
+  return { person: person.map(([, line]) => line), here: here.filter(([h]) => !person.some(([p]) => p === h)).map(([, line]) => line) }
 }

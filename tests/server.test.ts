@@ -34,8 +34,15 @@ describe('over a real connection', () => {
     const { tools } = await client.listTools()
     const hidden = (t: (typeof tools)[number]) => (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility?.includes('app')
     expect(tools.filter((t) => !hidden(t)).map((t) => t.name).sort()).toEqual(['add_files', 'add_text', 'change_lesson', 'grade_answer', 'next_step', 'read_material', 'save_findings', 'save_ideas', 'save_note', 'show', 'teach'])
-    expect(tools.filter(hidden)).toHaveLength(7)
+    expect(tools.filter(hidden)).toHaveLength(8)
     expect(JSON.stringify(tools.filter((t) => !hidden(t))).length).toBeLessThan(32_000)
+  })
+  it('a lesson link alone cannot remove or hand in a lesson', async () => {
+    const opened = await call('teach', { student: codeIn((await call('next_step', { intent: 'quiz', topic: 'x' })).text), title: 'Q', course: 'C', purpose: 'quiz', ideas: ['X'], complete: true, steps: [{ kind: 'check', say: 'q', question: choice('Why?') }] })
+    const lesson = lessonIn(opened.text)
+    await call('keep_place', { lesson, keep: false, hand_in: true })
+    const now = (await call('get_lesson', { lesson })).data.lesson
+    expect(now.handedIn).toBeUndefined()
   })
   it('serves the screens', async () => {
     const r = await client.readResource({ uri: 'ui://profx/lesson.html' })

@@ -9,7 +9,7 @@ import { Language, Text } from './text.tsx'
 import { VisualView } from './visuals/index.tsx'
 import './theme.css'
 
-type Open = Lesson & { ideas: { id: string; name: string }[]; cue?: { id: string; step?: string; frame?: number; set?: Record<string, number>; say?: string }; waiting: { question: string; answer?: string }[] }
+type Open = Lesson & { ideas: { id: string; name: string }[]; cue?: { id: string; step?: string; frame?: number; set?: Record<string, number>; say?: string }; waiting: { question: string; answer?: string }[]; place?: string; hinted?: Record<string, number>; handedIn?: boolean }
 type Fetched = { rev: number; lesson?: Open; done?: { question: string; result: Result; helped: boolean; answer?: string; confidence?: 1 | 2 | 3 }[] }
 type Answered = { mark: { result: Result }; level?: string; due?: string; trace?: Trace }
 type Trace = { from: string; to: string; level: 'new' | 'learning' | 'practised' | 'proven' }
@@ -112,7 +112,7 @@ function Sheet({ lesson, big }: { lesson: Open; big: boolean }) {
 function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; known: Record<string, Known>; setKnown: React.Dispatch<React.SetStateAction<Record<string, Known>>>; expectNews: () => void; big: boolean }) {
   const steps = lesson.steps
   // Coming back opens the first question that is still open.
-  const [here, setHere] = useState(() => { const last = steps.findLastIndex((s) => !!s.question && !!known[s.question.id!]); const open = steps.findIndex((s) => !!s.question && !known[s.question.id!]); return last < 0 ? steps[0]?.id : steps[open >= 0 && open < last ? open : last + 1]?.id })
+  const [here, setHere] = useState(() => { if (lesson.purpose === 'read') return steps.find((s) => s.id === lesson.place)?.id ?? steps[0]?.id; const last = steps.findLastIndex((s) => !!s.question && !!known[s.question.id!]); const open = steps.findIndex((s) => !!s.question && !known[s.question.id!]); return last < 0 ? steps[0]?.id : steps[open >= 0 && open < last ? open : last + 1]?.id })
   // Kept by id, so a step the teacher adds earlier does not push the student off the one they are on.
   const found = steps.findIndex((s) => s.id === here)
   const at = found < 0 ? steps.length : found
@@ -126,6 +126,9 @@ function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; know
   const cue = lesson.cue && lesson.cue.id !== oldCue.current ? lesson.cue : undefined
   useEffect(() => { const i = cue?.step ? steps.findIndex((s) => s.id === cue.step) : -1; if (i >= 0) setHere(steps[i]!.id) }, [cue?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (moved.current) top.current?.focus({ preventScroll: false }) }, [at])
+  // In something they read there are no answers to show how far they got, so the place itself is saved.
+  const place = lesson.purpose !== 'read' ? undefined : found >= 0 ? here : lesson.complete ? 'end' : undefined
+  useEffect(() => { if (place) insist(() => call('keep_place', { lesson: lesson.id, step: place })).catch(() => undefined) }, [place, lesson.id])
   const go = (i: number) => { moved.current = true; setHere(steps[i]?.id) }
 
   const save = (t: Try, step: Step) => {
@@ -142,7 +145,7 @@ function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; know
   }
 
   const step = steps[at]
-  const single = steps.length === 1 && !steps[0]!.question
+  const single = steps.length === 1 && !steps[0]!.question && lesson.purpose !== 'read'
   return (
     <main className={`lesson ${lesson.purpose}`} dir={direction(lesson)}>
       <div ref={top} tabIndex={-1} className="top">
@@ -153,7 +156,7 @@ function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; know
         ? <StepView key={JSON.stringify(step)} step={step} lesson={lesson} known={known} trace={step.question && traces[step.question.id!]} big={big} cue={cue && (!cue.step || cue.step === step.id) ? cue : undefined} onTry={(t) => save(t, step)}
             onOver={(q) => setKnown((k) => ({ ...k, [q]: { result: k[q]?.result ?? 'wrong', helped: true, ...k[q], over: true } }))} expectNews={expectNews}
             onContinue={single ? undefined : () => { setSeen((s) => new Set(s).add(step.id!)); go(at + 1) }} />
-        : lesson.complete ? <End lesson={lesson} known={known} expectNews={expectNews} /> : <Message text="The next part is on its way." wait />}
+        : lesson.complete ? <End lesson={lesson} known={known} expectNews={expectNews} onGo={go} /> : <Message text="The next part is on its way." wait />}
       {steps.length > 1 && <Progress steps={steps} at={at} known={known} seen={seen} exam={lesson.purpose === 'exam'} onGo={go} />}
       {unsaved > 0 && <Unsaved count={unsaved} />}
     </main>
@@ -197,7 +200,7 @@ function StepView({ step, lesson, known, trace, big, cue, onTry, onOver, onConti
           {!easier && <p className="back-to">Now the first question again.</p>}
         </section>
       )}
-      {q && <div hidden={easier}><QuestionView q={q} kind={step.kind} known={k} exam={exam} helped={rescued} onTry={onTry} onOver={() => onOver(q.id!)} onStuck={step.rescue && !rescued ? () => setRescued(true) : undefined} /></div>}
+      {q && <div hidden={easier}><QuestionView q={q} kind={step.kind} known={k} exam={exam} helped={rescued} onTry={onTry} onOver={() => onOver(q.id!)} used={lesson.hinted?.[q.id!]} onHint={(count) => void insist(() => call('keep_place', { lesson: lesson.id, hint: { question: q.id!, count } })).catch(() => undefined)} onStuck={step.rescue && !rescued ? () => setRescued(true) : undefined} /></div>}
       {trace && settled && <Root trace={trace} lesson={lesson} expectNews={expectNews} />}
       <Sources list={[...step.sources, ...(settled ? (q?.sources ?? []) : [])].filter((s) => step.visual?.type !== 'page' || s.file !== step.visual.file || s.page !== step.visual.page)} lesson={lesson.id} />
       <div className="foot">
@@ -326,25 +329,33 @@ function Progress({ steps, at, known, seen, exam, onGo }: { steps: Step[]; at: n
 }
 
 /** Says plainly what was shown and what was not, and hands over to the teacher. */
-function End({ lesson, known, expectNews }: { lesson: Open; known: Record<string, Known>; expectNews: () => void }) {
+function End({ lesson, known, expectNews, onGo }: { lesson: Open; known: Record<string, Known>; expectNews: () => void; onGo: (i: number) => void }) {
   const [copy, setCopy] = useState<string>()
   // A first guess is there to wake up the topic. It is not counted.
   const asked = lesson.steps.filter((s) => s.question && s.kind !== 'predict')
   const of = (...m: Mark[]) => asked.filter((s) => m.includes(markOf(s, known, new Set(), false)))
-  const [alone, again, sent] = [of('alone'), of('helped', 'missed', 'open'), of('saved')]
-  const next = async () => {
-    const words = `I finished "${lesson.title}". What should I do next?`
+  const [alone, again, sent, open] = [of('alone'), of('helped', 'missed'), of('saved'), of('open')]
+  const next = async (words = `I finished "${lesson.title}". What should I do next?`) => {
     if (!(await say(`${words}\n\n(ProfX lesson ${lesson.id})`))) setCopy(words)
     expectNews()
   }
   const part = (title: string, list: Step[]) => list.length > 0 && <section><h2>{title}</h2><ul>{list.map((s) => <Text key={s.id} as="li">{s.question!.ask.replaceAll('___', '…')}</Text>)}</ul></section>
+  const back = open.length > 0 && <button className="main" onClick={() => onGo(lesson.steps.indexOf(open[0]!))}>{open.length === 1 ? 'Go to the open question' : 'Go to the first open question'}</button>
+  // The answers wait until the exam is handed in, or the blanks could be filled from them.
+  if (lesson.purpose === 'exam' && open.length && !lesson.handedIn) return (
+    <article className="end" aria-live="polite">
+      <h1>{open.length === 1 ? 'One question is still open' : `${open.length} questions are still open`}</h1>
+      <p>You see how it went when everything is answered or handed in.</p>
+      {copy ? <p className="copy">Say this in the chat: {copy}</p> : <div className="foot"><button className="quiet" onClick={() => next(`I hand in "${lesson.title}" and leave the rest blank.`)}>Hand in with blanks</button>{back}</div>}
+    </article>
+  )
   return (
     <article className="end" aria-live="polite">
       <h1>{asked.length ? <><span className="score">{alone.length} of {asked.length}</span> on your own</> : 'That is the whole lesson'}</h1>
       <Sure known={asked.flatMap((s) => { const k = known[s.question!.id!]; return k ? [k] : [] })} />
       {lesson.purpose === 'exam' && <ol className="review">{asked.map((s) => { const k = known[s.question!.id!]; return <li key={s.id}><Text>{s.question!.ask}</Text><p className="quiet-text">{k ? { right: 'Right', partly: 'Partly right', wrong: 'Wrong', ungraded: 'With your teacher' }[k.result] : 'Not answered'}</p>{k?.result !== 'right' && <Text className="truth-line">{s.question!.because}</Text>}</li> })}</ol>}
-      {lesson.purpose !== 'exam' && <>{part('You can do this alone', alone)}{part('Comes back soon', again)}{part('With your teacher', sent)}</>}
-      {copy ? <p className="copy">Say this in the chat: {copy}</p> : <div className="foot"><span /><button className="main" onClick={next}>What next?</button></div>}
+      {lesson.purpose !== 'exam' && <>{part('You can do this alone', alone)}{part('Comes back soon', again)}{part('Still open', open)}{part('With your teacher', sent)}</>}
+      {copy ? <p className="copy">Say this in the chat: {copy}</p> : <div className="foot">{back && !lesson.handedIn ? <><button className="quiet" onClick={() => next()}>What next?</button>{back}</> : <><span /><button className="main" onClick={() => next()}>What next?</button></>}</div>}
     </article>
   )
 }

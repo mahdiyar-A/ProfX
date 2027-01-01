@@ -109,3 +109,28 @@ Two fixes after someone tried it in the real chat. They were checked by the auto
 
 ### What this does not show
 One run per chat, with simulated students. It was not tried by real students or watched inside the real Claude app, and it does not show that anyone learns more.
+
+## One way in (1 January 2027, not published)
+
+The student says what is in front of them and ProfX picks the kind of help. Each kind now has a fixed result and one thing it must never do, and the build fails if one is missing.
+
+| | Result |
+|---|---|
+| 20 requests students really make, before | 9 got the wrong kind of help |
+| The same 20, after | All get the right kind. They are now an automatic test |
+
+### Found and fixed
+| Problem | Now |
+|---|---|
+| Feedback on an essay hunted for one wrong line, and a code crash got "a similar example" | They work on their own draft or code, and the student makes the change |
+| A marked test, a week to plan, a talk to rehearse and a class to prepare had no help of their own | Each has one |
+| "Explain this" could end in a test | No test unless they want one |
+| Questions could be passed by moving on or by opening a new chat | They stay open and never count as known |
+| An exam with open questions showed the answers at the end, and they could then be filled in | The answers wait until it is handed in, and blanks are not praised |
+| Course files were taken for the student's own draft or marked test | Only what they bring with the request counts as theirs |
+| A used hint was forgotten after a reload, and a written answer given again after the solution counted as alone | Both are remembered |
+
+419 unit tests and 49 screen tests passed (2 more only take pictures).
+
+### Not tested yet
+- Live chats. What was checked is which help the engine picks, not how well Claude then gives it, and not whether Claude always understands the request the same way.

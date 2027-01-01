@@ -167,6 +167,46 @@ test('coming back opens where the student stopped', async ({ page }) => {
   await expect(page.frameLocator('iframe').getByText('What is half of 40?')).toBeVisible()
 })
 
+const reopen = async (page: Page) => {
+  await page.waitForTimeout(500)
+  const [id, student] = await page.evaluate(() => [(window as any).result.structuredContent.lesson as string, (window as any).student as string])
+  await page.goto(`/?again=${id}`)
+  await page.frameLocator('iframe').locator('main').waitFor()
+  await page.evaluate((s) => { (window as any).student = s }, student)
+  return page.frameLocator('iframe')
+}
+
+test('reading opens where they stopped and is done at the end', async ({ page }) => {
+  let app = await open(page, 'reading')
+  await button(app, 'Continue').click()
+  await expect(app.getByText('The closing part.')).toBeVisible()
+  app = await reopen(page)
+  await expect(app.getByText('The closing part.')).toBeVisible()
+  await button(app, 'Continue').click()
+  await expect(app.getByText('That is the whole lesson')).toBeVisible()
+  await expect.poll(() => ask(page, 'show', { what: 'lessons' }), { timeout: 10_000 }).toMatch(/Something to read.*(done|finished|read)/i)
+})
+
+test('a hint stays open and counted after coming back', async ({ page }) => {
+  let app = await open(page, 'blank')
+  await button(app, 'Hint').click()
+  await expect(app.locator('.hints li')).toHaveCount(1)
+  app = await reopen(page)
+  await expect(app.locator('.hints li')).toHaveCount(1)
+})
+
+test('an exam with an open question gives no answers away', async ({ page }) => {
+  const app = await open(page, 'exam')
+  await app.locator('.progress li button').nth(1).click()
+  await app.getByRole('textbox').fill('20')
+  await button(app, 'Fairly sure').click()
+  await button(app, 'Continue').click()
+  await expect(app.getByText('One question is still open')).toBeVisible()
+  await expect(app.getByText('A loss is read as a sign')).toHaveCount(0)
+  await button(app, 'Hand in with blanks').click()
+  expect((await messages(page)).at(-1)).toContain('leave the rest blank')
+})
+
 test('an answer given while offline is kept and saved later', async ({ page }) => {
   const app = await open(page, 'choice')
   await app.getByText('It halves').click()

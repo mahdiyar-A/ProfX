@@ -42,6 +42,7 @@ export const LESSONS: Record<string, { title: string; steps: object[]; purpose?:
   spot: question('spot', 'One line is wrong. Which one?'),
   explain: question('explain', 'Why does TCP slow down after a loss?', 'teachback'),
   exam: teach('Practice exam', [{ kind: 'check', say: 'Question 1', question: choice }, { kind: 'check', say: 'Question 2', question: { ...choice, ask: 'What is half of 40?', answer: { type: 'number', value: '20' } } }], { purpose: 'exam' }),
+  reading: teach('Something to read', [{ kind: 'explain', title: 'First', say: 'The opening part.' }, { kind: 'explain', title: 'Second', say: 'The closing part.' }], { purpose: 'read' }),
   sheet: teach('Cheat sheet', [{ kind: 'recap', title: 'Growth', say: 'Savings follow $A = P(1 + r)^t$. At 5% they double in about 14 years.' }, { kind: 'recap', title: 'Your usual slip', say: 'You use 5 instead of 0.05. Turn percent into a decimal **first**.' }], { purpose: 'sheet' }),
   persianplot: teach('رشد پس‌انداز', [{ kind: 'explain', say: 'نرخ را تغییر بده.', visual: VISUALS.plot.example }]),
   persian: teach('شیب خط', [{ kind: 'try', say: 'شیب یعنی **تغییر** y تقسیم بر تغییر x.', question: { ask: 'شیب خط $y = 3x + 1$ چند است؟', because: 'ضریب x همان شیب است.', answer: { type: 'number', value: '3' } } }]),

@@ -191,7 +191,7 @@ export const Step = z.object({
   sources: z.array(Source).max(4).default([]),
 })
 
-export const Purpose = z.enum(['teach', 'brief', 'quiz', 'show', 'unstick', 'exam', 'teachback', 'review', 'sheet'])
+export const Purpose = z.enum(['teach', 'brief', 'quiz', 'show', 'unstick', 'exam', 'teachback', 'review', 'sheet', 'read'])
 
 export const Lesson = z.object({
   id,

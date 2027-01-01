@@ -62,7 +62,7 @@ export const STEPS = `Each step: {kind, say, idea?, title?, visual?, question?, 
 - from: "classmate" for someone who holds a common mistake or asks the shy question.`
 
 export function format(visuals: readonly Visual['type'][], answers: readonly Answer['type'][], basics = true): string {
-  return [...(basics ? [STEPS, `question: ${JSON.stringify(QUESTION)}`] : []), ...answers.map(answerFormat), ...visuals.map(visualFormat)].join('\n')
+  return [...(basics ? [STEPS, ...(answers.length ? [`question: ${JSON.stringify(QUESTION)}`] : [])] : []), ...answers.map(answerFormat), ...visuals.map(visualFormat)].join('\n')
 }
 
 const part = (o: { use: string; example: object }, field: string) => `${o.use}\n  ${field}: ${JSON.stringify(o.example)}`

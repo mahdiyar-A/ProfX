@@ -5,7 +5,8 @@ import { z } from 'zod'
 import { Purpose, Source, type Step, type Visual } from '../shared/lesson.ts'
 import type { ReadFile } from '../shared/material.ts'
 import { readFile } from '../shared/read-file.ts'
-import { INTENTS, type Move } from './brain.ts'
+import { INTENTS, MODES, type Move } from './brain.ts'
+import { HELP } from './help.ts'
 import { ANSWERS, format, VISUALS } from './guide.ts'
 import { FindingInput } from './findings.ts'
 import { IdeaInput, keyOf } from './ideas.ts'
@@ -31,6 +32,8 @@ export const INSTRUCTIONS = `ProfX turns this chat into a teacher. You are the t
 
 When someone wants to learn, understand, practise, revise or get unstuck, call next_step first. It tells you what to do now, why, and which lesson parts to use. Then follow it.
 - A quick factual question needs no tools. Just answer it.
+- The student only says what they need. You pick the kind of help with \`intent\`: never show a list of features or ask which one they want. If you guessed, say in one line what you are doing, so they can steer.
+- "Explain this" is brief: explain and do not test. "Teach me", a course or an exam is real study, with questions. "Let me read" means no questions. What they say always wins, and they can switch at any moment.
 - Teach with the board (teach) when seeing, trying or being tested helps. In the chat, answer what they asked in under 90 words. Say each thing in one place, the chat or the board, and ask one question at a time.
 - A message ending in "(ProfX lesson ...)" is a button the student pressed on the board. Answer it on the board with change_lesson, not only in the chat.
 - You speak first: after a wrong answer, act on it without waiting to be asked.
@@ -89,6 +92,7 @@ function moveText(move: Move, about = move.idea, waiting?: number | false): stri
     move.seen && `What this sitting shows: ${move.seen}. If what they say points elsewhere, trust that and pass it in \`noticed\`.`,
     `Do: ${move.how}`,
     move.never.length && `Never: ${move.never.join(' ')}`,
+    move.done && `Done when: ${move.done}`,
     move.steps.length && `Steps to use, in order, spread over the next messages when they are more than the size below: ${move.steps.join(', ')}`,
     move.visuals.length && `Visuals that fit: ${move.visuals.join(' or ')}. Pick one, or none if words are enough.`,
     waiting !== false && move.steps.length && (move.kind === 'wrap_up' ? 'Size: a few lines in the chat. Name no new idea as the next thing, also if you promised one: it waits until they ask.' : size(waiting, move.steps.length)),
@@ -138,13 +142,14 @@ export function buildServer(setup: Setup): McpServer {
     description: 'Call this first when someone wants to learn, understand, practise, revise, catch up or get unstuck, and again after their answers or when you are unsure what to do next. It knows what the student has shown, picks the next teaching move with the reason, and returns the exact lesson format to use. With an open lesson always pass `lesson`: the move then follows from how they answered.',
     inputSchema: z.object({
       student,
-      intent: z.enum(INTENTS).describe('answer: a quick question. teach, brief (short version), quiz, show (one visual), map, resume, unstick, assignment, exam (they ask for a practice exam), catchup (a test is coming and they want to prepare, or they are behind), teachback, notes, cheatsheet. unclear: you cannot tell'),
+      intent: z.enum(INTENTS).describe(`What they need, from what they said. Choose it yourself and never list these to them. ${INTENTS.map((i) => `${i}: ${HELP[i].when}`).join('. ')}`),
       topic: z.string().max(200).optional().describe('What it is about, in a few words'),
       idea: z.string().max(80).optional().describe('One saved idea, by name'),
       kind: z.enum(KINDS).optional().describe('What kind of thing the topic is. It decides which visuals and questions fit'),
       course,
       noticed: z.array(z.enum(SITUATION_NAMES)).max(6).default([]).describe('What you noticed in what they said or sent. Only what is really there. safety_risk is only for self-harm, abuse or someone in physical danger, never for exam stress. wrong_belief: their own words show a false rule'),
       graded: z.enum(['yes', 'no', 'unknown']).default('unknown').describe('Is this work they hand in for marks? Keep passing it while you work on that'),
+      mode: z.enum(MODES).optional().describe('Only when they say how they want it. quick: just explain it. read: let me read, no questions. study: teach me properly, test me. ProfX remembers it for the course'),
       minutes: z.number().positive().max(10_000).optional().describe('Time they have now, if they said so. ProfX keeps counting it down'),
       has_material: z.boolean().default(false).describe('They attached or pasted something'),
       about: z.object({
@@ -155,25 +160,36 @@ export function buildServer(setup: Setup): McpServer {
       lesson: z.string().max(40).optional().describe('A lesson id, to read what happened in it'),
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-  }, (given) => safely(async () => {
-    const room = await open(given.student)
+  }, (call) => safely(async () => {
+    const room = await open(call.student)
+    // A lesson they chose not to keep is gone. What it was about is still in the record.
+    const given = call.lesson && !(await room.lessons()).some((l) => l.id === call.lesson) ? { ...call, lesson: undefined } : call
     // Nothing named: the course whose exam comes first.
     const first = !given.course && !given.topic && !given.idea && !given.lesson && !given.has_material && !given.about && ['teach', 'catchup', 'unclear'].includes(given.intent) ? await room.nearestExam() : undefined
     const a = await named(room, first ? { ...given, course: first } : given)
     const about = keyOf(given.topic ?? '')
     const soonest = (about || given.intent === 'resume') && !given.course && !given.idea && !given.lesson && !given.has_material && !given.about && !(await room.ideas()).some((i) => [i.name, ...i.also].some((n) => keyOf(n) === about)) ? await room.nearestExam() : undefined
     const { deadline, ...facts } = a.about ?? {}
-    if (a.about) await room.learnAbout(facts, a.course)
+    const { mode } = a
+    if (a.about || mode) await room.learnAbout({ ...facts, ...(mode && { mode }) }, a.course)
     const profile = await room.about(a.course)
     const report = a.lesson ? await room.report(a.lesson) : []
-    const move = await room.next({ intent: a.intent, noticed: a.noticed, graded: a.graded, hasMaterial: a.has_material, ...(a.lesson && { lesson: a.lesson }), ...(a.minutes && { minutes: a.minutes }), ...(deadline && { deadline }), ...(a.topic && { topic: a.topic }), ...(a.idea && { idea: a.idea }), ...(a.course && { course: a.course }), ...(a.kind && { kind: a.kind }) })
+    const move = await room.next({ intent: a.intent, noticed: a.noticed, graded: a.graded, hasMaterial: a.has_material, ...(mode && { mode }), ...(a.lesson && { lesson: a.lesson }), ...(a.minutes && { minutes: a.minutes }), ...(deadline && { deadline }), ...(a.topic && { topic: a.topic }), ...(a.idea && { idea: a.idea }), ...(a.course && { course: a.course }), ...(a.kind && { kind: a.kind }) })
     const [progress, files, current, weak] = await Promise.all([room.progress(a.course), room.filesFor(a.course), room.student(), room.weakSpots(a.course)])
     const shown = progress.filter((p) => p.level === 'practised' || p.level === 'proven').map((p) => p.name)
-    const plan = ['catchup', 'exam', 'resume', 'teach', 'map'].includes(a.intent) && progress.length > 1 ? await room.plan(a.course) : undefined
+    const plan = ['catchup', 'exam', 'resume', 'teach', 'read', 'map'].includes(a.intent) && progress.length > 1 ? await room.plan(a.course) : undefined
     const waits = plan?.path.filter((n) => !plan.today?.includes(n) && !shown.includes(n)) ?? []
     // They came back and only want to go on. Someone who names a topic is not sent back to an old lesson.
     const back = a.intent === 'resume' || (a.intent === 'teach' && !a.topic && !a.idea && !a.lesson && !a.has_material && !current.recent.slice(0, -1).some((m) => Date.parse(m.at) > Date.parse(room.now()) - 30 * 60_000))
-    const unfinished = back ? await room.unfinished(a.course) : []
+    const opened = await room.unfinished(back ? a.course : undefined)
+    const unfinished = back ? opened : []
+    // They moved on in the middle of something. It is not lost, and it is not done either.
+    const leftBehind = back ? [] : opened.filter((l) => l.id !== a.lesson && l.answered && l.id === current.current)
+    const studying = move.mode === 'study'
+    const habits = studying ? await room.habits(a.course) : undefined
+    const line = a.lesson ? (await room.lessonLines()).find((l) => l.id === a.lesson) : undefined
+    const sitting = a.lesson ? (await room.lesson(a.lesson)).lesson : undefined
+    const settled = line?.state === 'done' && !line.kept && !line.sheet && !sitting!.light && (!['quiz', 'exam'].includes(sitting!.purpose) || sitting!.debriefed)
     const time = room.time(current, a.course)
     const quiet = QUIET.includes(move.kind)
     const focus = (await room.ideas()).find((i) => i.id === move.idea)
@@ -181,7 +197,7 @@ export function buildServer(setup: Setup): McpServer {
     const seeing = !a.noticed.includes('cannot_see') && !profile.access?.includes('cannot_see')
     // Nothing is known about this topic yet, so the teacher gets every visual to choose from.
     const visuals: readonly Visual['type'][] = move.visuals.length || !seeing ? move.visuals.slice(0, 3) : !kind && move.steps.length && !move.steps.every((s) => s === 'check' || s === 'try') ? ANY_VISUAL : []
-    const questions = ['quiz', 'exam'].includes(move.kind) ? ALL_ANSWERS : kind ? WAYS[kind].questions : (['choice', 'number', 'blank', 'explain'] as const)
+    const questions = !studying && !['quiz', 'exam'].includes(move.kind) && !move.steps.some((x) => ['predict', 'try', 'check', 'teachback'].includes(x)) ? [] : ['quiz', 'exam'].includes(move.kind) ? ALL_ANSWERS : kind ? WAYS[kind].questions : (['choice', 'number', 'blank', 'explain'] as const)
     // In a lesson that is going on, the format is a few messages up. Sending it again only fills the chat.
     const earlier = current.recent.slice(0, -1).filter((m) => Date.parse(m.at) > Date.parse(room.now()) - 30 * 60_000 && !QUIET.includes(m.kind))
     const again = !!a.lesson && earlier.length > 0
@@ -192,7 +208,8 @@ export function buildServer(setup: Setup): McpServer {
     const steps = a.lesson ? (await room.lesson(a.lesson)).lesson.steps : undefined
     const answered = new Set((await room.attempts()).map((x) => x.question))
     const unanswered = steps?.length ? steps.filter((s) => s.question && !answered.has(s.question.id!)).length : undefined
-    const planned = move.kind === 'map' && !move.visuals.length
+    // These happen in the chat, so the board is not explained.
+    const planned = (move.kind === 'map' && !move.visuals.length) || ['their writing', 'their build', 'speak', 'results', 'plan the week'].includes(move.rule)
     const stopped = move.kind === 'stop_teaching' || move.kind === 'decline'
     // Said once at the start. In a lesson that is going on it is a few messages up.
     const exam = a.course && ['exam', 'catchup', 'cheatsheet'].includes(a.intent) && !stopped && !again ? (await room.exam(a.course)).filter((l) => a.intent !== 'cheatsheet' || !l.startsWith('Nobody has looked')) : []
@@ -201,11 +218,14 @@ export function buildServer(setup: Setup): McpServer {
       !setup.local && `student: ${room.code}${a.student ? '' : '  (new. Pass it in every ProfX call. Tell the student once: "Save this code to pick up where you left off in another chat.")'}`,
       first && `Course: ${first}, because its exam comes first. Say so, and switch if they meant something else.`,
       soonest && `Next exam: ${soonest}, ${room.time(current, soonest).deadline}. Tell them you remember it. If they did not say what they want to study, start there: call next_step again with that course.`,
-      moveText(move, focus?.name, ['quiz', 'exam', 'cheat_sheet'].includes(move.kind) ? false : unanswered),
+      moveText(move, focus?.name, ['quiz', 'exam', 'cheat_sheet', 'read'].includes(move.kind) || !studying ? false : unanswered),
       focus?.mistakes.length && `Mistakes people make here: ${focus.mistakes.map((m) => `"${m.wrong}" (really: ${m.fix})`).join('; ')}`,
       focus?.quotes.length && `In their files: ${focus.quotes.slice(0, 4).map((q) => `${q.file} p.${q.page} "${q.text.slice(0, 160)}"`).join('; ')}`,
       time.deadline && `Deadline: ${time.deadline}`,
+      a.intent === 'plan' && `Deadlines: ${Object.entries(current.times ?? {}).filter(([c, x]) => c && Date.parse(x.deadline ?? '') > Date.parse(room.now())).sort(([, x], [, y]) => Date.parse(x.deadline!) - Date.parse(y.deadline!)).map(([c, x]) => `${c} ${x.deadline}`).join('; ') || 'none saved yet'}`,
       Object.keys(profile).length && `About the student: ${JSON.stringify(profile)}`,
+      habits?.person.length && `How they work, in every course: ${habits.person.join('; ')}.`,
+      habits?.here.length && `Only in this course so far: ${habits.here.join('; ')}.`,
       shown.length && `Shown without help: ${shown.slice(0, 20).join(', ')}`,
       a.intent === 'cheatsheet' && weak.shaky.length && `Not solid yet: ${weak.shaky.slice(0, 12).join(', ')}`,
       weak.due.length && `Due for a quick check: ${weak.due.slice(0, 6).join(', ')}`,
@@ -222,11 +242,13 @@ export function buildServer(setup: Setup): McpServer {
       unread.length && `Nothing on the map yet from: ${unread.slice(0, 12).join(', ')}${unread.length > 12 ? ` and ${unread.length - 12} more` : ''}. If the test covers these, read them and add their ideas with save_ideas, or tell the student the plan leaves them out.`,
       a.has_material && !files.length && 'To quote and highlight their pages, get the file into ProfX: add_files, or add_text with the words you can read. For one short page you can also just teach it.',
       a.intent === 'exam' && !files.length && !a.has_material && !a.lesson && !stopped && OWN_FILES,
-      a.lesson && !stopped && 'If their message ends in "(ProfX lesson ...)", they pressed a button on the board, so the board has to change. Simpler: use change_lesson with `replace` on that step, with an easier way in and an easier question, and bring the first one back once that is right. Another example: `add` it `after` that step. In the chat, only one short line that says what changed.',
+      a.lesson && !stopped && `If their message ends in "(ProfX lesson ...)", they pressed a button on the board, so the board has to change. Simpler: use change_lesson with \`replace\` on that step, with an easier way in${studying ? ' and an easier question, and bring the first one back once that is right' : ''}. Another example: \`add\` it \`after\` that step. In the chat, only one short line that says what changed.`,
       a.lesson && (report.length ? `In that lesson:\n${list(report)}` : 'They have not answered on the board. If they type in the chat, a full answer to what they said comes first, there, and what they answer there is saved with grade_answer. Add to the board only what has to be seen or tried.'),
-      a.lesson && !stopped && move.kind !== 'take_a_break' && 'Finish this lesson. A side question is a detour: answer it, then go back to where they stopped and take the next step on the board with change_lesson. Bring the board in front of them yourself, with show, as soon as there is something on it to do.',
-      unfinished.length > 0 && `Still open: ${unfinished.map((l) => `"${l.title}"${l.course ? ` in ${l.course}` : ''}, ${l.answered} of ${l.of} answered (lesson ${l.id})`).join('; ')}. Offer to finish it, or go on from there.`,
-      a.intent === 'resume' && current.current && !a.lesson && (!a.course || (await room.lesson(current.current)).lesson.course === a.course) && `Last lesson: ${current.current}. Reopen it with show.`,
+      a.lesson && studying && line?.state !== 'done' && !stopped && move.kind !== 'take_a_break' && 'Finish this lesson. A side question is a detour: answer it, then go back to where they stopped and take the next step on the board with change_lesson. Bring the board in front of them yourself, with show, as soon as there is something on it to do.',
+      unfinished.length > 0 && `Still open: ${unfinished.map((l) => `"${l.title}"${l.course ? ` in ${l.course}` : ''}, ${l.answered} of ${l.of} ${l.read ? 'parts read' : 'answered'} (lesson ${l.id})`).join('; ')}.${move.rule === 'which lesson' ? '' : ' Offer to finish it, or go on from there.'}`,
+      leftBehind.length > 0 && `They left "${leftBehind[0]!.title}" unfinished, ${leftBehind[0]!.answered} of ${leftBehind[0]!.of} (lesson ${leftBehind[0]!.id}). Its open questions stay open and do not count as known. When this topic is through, offer once to go back to it.`,
+      settled && `"${line!.title}" is done. Say so, and ask in one short line if they want to keep the lesson. Yes: change_lesson with \`keep\` true. No: \`keep\` false, which removes it; what they showed stays. A finished lesson is not resumed.`,
+
       !quiet && !planned && move.rule !== 'lesson never started' && `\nLESSON FORMAT for teach and change_lesson\n${again ? `As before. Every step needs kind and say, every question needs ask, answer and because.${newest.length ? `\n${format(newest, [], false)}` : ''}` : format(files.length && seeing && !visuals.includes('page') ? [...visuals, 'page'] : visuals, questions)}`,
     ].filter(Boolean).join('\n'))
   }))
@@ -396,10 +418,20 @@ export function buildServer(setup: Setup): McpServer {
       cue: z.object({ step: z.string().max(60).optional(), frame: z.number().int().min(0).max(60).optional(), set: z.record(z.string(), z.number()).optional().describe('Slider or part values by name'), say: z.string().max(300).optional() }).optional(),
       void: z.array(z.string().max(60)).max(6).optional().describe('Step ids whose answer key was wrong. Their marks are removed'),
       complete: z.boolean().optional().describe('True when no more steps are coming'),
+      hand_in: z.literal(true).optional().describe('They hand in a quiz or exam and leave the rest blank'),
+      keep: z.boolean().optional().describe('Only for a finished lesson, after they answered: true saves it, false removes it'),
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   }, (a) => safely(async () => {
     const room = await need(a.student)
+    if (a.keep !== undefined) {
+      await room.keep(a.lesson, a.keep)
+      return text(a.keep ? 'Kept in their lessons. They can read it again any time.' : 'Removed. What they showed in it still counts.')
+    }
+    if (a.hand_in) {
+      await room.handIn(a.lesson)
+      return text('Handed in. The blank questions count as not shown. Call next_step with intent quiz and this lesson to go through it.')
+    }
     const removed = a.void?.length ? await room.voidAnswers(a.lesson, a.void) : undefined
     if (removed !== undefined && !a.add && !a.replace && !a.cue && a.complete === undefined) return text(`Removed ${removed} mark${removed === 1 ? '' : 's'}.`)
     const { lesson, problems, notes, done } = await room.changeLesson(a.lesson, { ...(a.add && { add: a.add }), ...(a.after && { after: a.after }), ...(a.replace && { replace: a.replace }), ...(a.cue && { cue: a.cue }), ...((a.complete !== undefined || a.add?.length) && { complete: a.complete ?? true }) })
@@ -426,9 +458,9 @@ export function buildServer(setup: Setup): McpServer {
   }))
 
   registerAppTool(server, 'show', {
-    title: 'Show the map, progress, notes or a saved lesson',
-    description: 'Opens something that is already saved. map: how a course\'s ideas connect, what matters most and where to start. progress: every idea across all courses and how solid it is, with what keeps going wrong. Use it for "what do I still not know?". notes: their notebook. lesson: an earlier lesson, by id. For a new visual of one idea, use teach with purpose "show".',
-    inputSchema: z.object({ student, course, what: z.enum(['map', 'progress', 'notes', 'lesson']), lesson: z.string().max(40).optional() }),
+    title: 'Show their lessons, the map, progress, notes or one lesson',
+    description: 'Opens something that is already saved. map: how a course\'s ideas connect, what matters most and where to start. progress: every idea across all courses and how solid it is, with what keeps going wrong. Use it for "what do I still not know?". notes: their notebook. lessons: all their lessons by course, open ones first, to pick from. lesson: an earlier lesson, by id. For a new visual of one idea, use teach with purpose "show".',
+    inputSchema: z.object({ student, course, what: z.enum(['map', 'progress', 'notes', 'lessons', 'lesson']), lesson: z.string().max(40).optional() }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     _meta: ui(LESSON_SCREEN),
   }, (given) => safely(async () => {
@@ -442,6 +474,8 @@ export function buildServer(setup: Setup): McpServer {
     }
     const lesson = await room.picture(a.what, a.course)
     if (a.what === 'notes') return lessonResult(lesson, lesson.steps.map((s) => `- ${s.say}`))
+    // The ids open lessons, so they go to the teacher and not on a page that may be shared.
+    if (a.what === 'lessons') return lessonResult(lesson, [...lesson.steps.map((s) => `- ${s.title}: ${s.say}`), `For you only, the ids: ${(await room.lessonLines(a.course)).slice(0, 30).map((l) => `"${l.title}" ${l.id}`).join(', ')}`])
     const progress = await room.progress(a.what === 'map' ? a.course : undefined)
     const weak = await room.weakSpots(a.what === 'map' ? a.course : undefined)
     return lessonResult(lesson, [...progress.slice(0, 40).map((p) => `- ${p.name}: ${p.level}${p.isDue ? ', due for a check' : ''}`),
@@ -471,6 +505,16 @@ export function buildServer(setup: Setup): McpServer {
     if (a.have === rev) return data({ rev })
     const done = (await room.attempts()).filter((x) => x.lesson === a.lesson).map((x) => ({ question: x.question, result: x.result, helped: x.helped || x.hints > 0, answer: x.answer, confidence: x.confidence }))
     return data({ rev, lesson, done })
+  }))
+  registerAppTool(server, 'keep_place', {
+    description: 'Used by the ProfX screen.',
+    inputSchema: z.object({ lesson: link, hint: z.object({ question: z.string().max(60), count: z.number().int().min(1).max(5) }).optional(), step: z.string().max(60).optional() }),
+    annotations: { readOnlyHint: false }, _meta: onlyScreen,
+  }, (a) => safely(async () => {
+    const room = await Room.byLink(store, a.lesson, 'lesson', now)
+    if (a.hint) await room.hinted(a.lesson, a.hint.question, a.hint.count)
+    if (a.step) await room.turnTo(a.lesson, a.step)
+    return data({ ok: true })
   }))
   registerAppTool(server, 'answer', {
     description: 'Used by the ProfX screen.',
