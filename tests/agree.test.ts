@@ -256,7 +256,13 @@ describe('over the tools', () => {
     const student = await begin('Chem', [{ name: 'Atoms', gist: 'g' }, { name: 'Bonds', gist: 'g' }])
     await call('next_step', { student, intent: 'teach', course: 'Chem', about: { deadline: new Date(time + 30 * HOUR).toISOString() } })
     time += HOUR
-    expect((await call('next_step', { student, intent: 'resume', topic: 'what to study now' })).text).toContain('Next exam: Chem.')
+    await call('save_ideas', { student, course: 'War', ideas: [{ name: 'Treaty', gist: 'g' }] })
+    for (const ask of [{ intent: 'resume' }, { intent: 'resume', topic: 'what to study now' }, { intent: 'map', topic: 'what to study first across my courses' }, { intent: 'catchup', topic: 'what to study now' }]) {
+      time += HOUR
+      const { text } = await call('next_step', { student, ...ask })
+      expect(text).toContain('Next exam: Chem, 2027-')
+      expect(text).not.toContain('Nothing is saved here')
+    }
     time += HOUR
     expect((await call('next_step', { student, intent: 'teach', topic: 'Bonds' })).text).not.toContain('Next exam')
   })

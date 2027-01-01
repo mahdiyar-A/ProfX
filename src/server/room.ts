@@ -423,7 +423,8 @@ export class Room {
       ?? (lost && said ? ideas.find((i) => !parked.has(i.id) && said.ideas.some((x) => x.id === i.id)) : undefined)
     const lessonOpen = !!said && !on && questions.length > 0 && ['teach', 'resume', 'unclear'].includes(ask.intent) && !ask.noticed?.length && !said.waiting.length && !attempts.some((a) => a.lesson === said.id) && (!wanted || said.ideas.some((i) => i.id === asked?.id))
     // A topic that is not on the map yet is new, however full the map is. For a whole course the topic only describes the request.
-    const whole = !!ask.course && ['catchup', 'exam', 'map', 'resume', 'cheatsheet'].includes(ask.intent)
+    // Coming back is about what is saved, whatever words they use for it.
+    const whole = ask.intent === 'resume' || !!ask.course && ['catchup', 'exam', 'map', 'resume', 'cheatsheet'].includes(ask.intent)
     const about = wanted && !whole && !asked && !focus && keyOf(wanted) !== keyOf(ask.course ?? '') && !files.some((f) => keyOf(f.course) === key || keyOf(f.name.replace(/\.[^.]+$/, '')) === key) ? [] : ideas
     const noticed = [...new Set([...(ask.noticed ?? []), ...((student.profile.access ?? []) as SituationName[])])]
     const last = ask.intent === 'resume' && !wanted && !said && student.current ? await this.lesson(student.current).then((l) => l.lesson, () => undefined) : undefined
