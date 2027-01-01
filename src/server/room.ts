@@ -380,8 +380,8 @@ export class Room {
     // The mark already brought a move. Asked again about the same answer, it must come out the same.
     const twice = recent.at(-1)?.after === after && !ask.noticed?.length && ['teach', 'resume', 'unclear', 'quiz', 'exam'].includes(ask.intent) ? recent.at(-1)!.marked : undefined
     if (twice) recent.pop()
-    // Without a lesson, the answer that was marked says what this is about.
-    const on = !said && (ask.marked ?? (twice && (!(ask.idea ?? ask.topic) || keyOf((ask.idea ?? ask.topic)!) === twice) ? twice : undefined))
+    // The answer that was marked says what this is about, unless it is one of the answers in this lesson.
+    const on = (!said || attempts.at(-1)?.lesson !== said.id) && (ask.marked ?? (twice && (!(ask.idea ?? ask.topic) || keyOf((ask.idea ?? ask.topic)!) === twice) ? twice : undefined))
     const wanted = on || (ask.idea ?? ask.topic)
     const key = wanted ? keyOf(wanted) : ''
     const mine = ask.course ? every.filter((i) => i.courses.includes(ask.course!)) : every
@@ -421,7 +421,7 @@ export class Room {
     const focus = (answered && ideas.find((i) => i.id === answered.idea)) ?? back ?? ideas.find((i) => i.id === left)
       // "I don't know" before any answer is about the lesson in front of them.
       ?? (lost && said ? ideas.find((i) => !parked.has(i.id) && said.ideas.some((x) => x.id === i.id)) : undefined)
-    const lessonOpen = !!said && questions.length > 0 && ['teach', 'resume', 'unclear'].includes(ask.intent) && !ask.noticed?.length && !said.waiting.length && !attempts.some((a) => a.lesson === said.id) && (!wanted || said.ideas.some((i) => i.id === asked?.id))
+    const lessonOpen = !!said && !on && questions.length > 0 && ['teach', 'resume', 'unclear'].includes(ask.intent) && !ask.noticed?.length && !said.waiting.length && !attempts.some((a) => a.lesson === said.id) && (!wanted || said.ideas.some((i) => i.id === asked?.id))
     // A topic that is not on the map yet is new, however full the map is. For a whole course the topic only describes the request.
     const whole = !!ask.course && ['catchup', 'exam', 'map', 'resume', 'cheatsheet'].includes(ask.intent)
     const about = wanted && !whole && !asked && !focus && keyOf(wanted) !== keyOf(ask.course ?? '') && !files.some((f) => keyOf(f.course) === key || keyOf(f.name.replace(/\.[^.]+$/, '')) === key) ? [] : ideas
@@ -444,7 +444,7 @@ export class Room {
     const before = recent.at(-1)
     // Saying "I don't know" again is news, although no answer was saved.
     if (!ask.peek && !(attempts.length && !lost && before?.kind === move.kind && before.idea === move.idea && before.after === after)) await this.change<Student>('student', this.owner, (s) => {
-      const moves = [...(twice ? s.recent.slice(0, -1) : s.recent), { ...(ask.marked && { marked: ask.marked }), at: this.now(), after, kind: move.kind as MoveKind, rule: move.rule, ...(move.idea && { idea: move.idea }), ...(move.then && { then: move.then }), ...(ask.kind && { said: ask.kind }) }]
+      const moves = [...(twice ? s.recent.slice(0, -1) : s.recent), { ...((ask.marked || on) && { marked: ask.marked || on || undefined }), at: this.now(), after, kind: move.kind as MoveKind, rule: move.rule, ...(move.idea && { idea: move.idea }), ...(move.then && { then: move.then }), ...(ask.kind && { said: ask.kind }) }]
       return { ...s, recent: moves.filter((m, i) => i >= moves.length - 12 || (ONCE.includes(m.kind) && Date.parse(m.at) > Date.parse(this.now()) - SITTING)) }
     })
     if (move.kind === 'debrief' && said && !quizzed?.waiting) await this.change<SavedLesson>('lesson', said.id, (l) => ({ ...l, debriefed: true }))

@@ -225,6 +225,14 @@ describe('over the tools', () => {
     expect(moves.join()).not.toMatch(/less_help|park_it|worked_example/)
     expect(moves.join()).toContain('"Chain Rule"')
   })
+  it('an answer given in the chat gives the same step when the lesson is named only afterwards', async () => {
+    for (const [course, steps] of [['Bare', 0], ['Board', 1]] as const) for (const right of [false, true]) {
+      const student = await begin(`${course} ${right}`, [{ name: 'Torque', gist: 'g' }, { name: 'Levers', gist: 'g' }])
+      const lesson = /lesson[_ ]?(?:id)?[:=]? ?"?([\w-]{8,})/i.exec((await call('teach', { student, course: `${course} ${right}`, title: 'L', purpose: 'teach', ideas: [], steps: steps ? check('Torque', 1) : [{ kind: 'explain', say: 'x', idea: 'Torque' }] })).text)![1]!
+      const marked = move((await call('grade_answer', { student, idea: 'Torque', asked: 'q', answer: 'a', covered: [right], alone: true })).text)
+      for (const more of [{ lesson }, { lesson, idea: 'Torque' }]) expect(move((await call('next_step', { student, intent: 'teach', ...more })).text)).toBe(marked)
+    }
+  })
   it('a past exam, what is ruled out and a plain no to the search all go through', async () => {
     const student = await begin('Bio', [{ name: 'Cells', gist: 'g' }, { name: 'Genetics', gist: 'g' }])
     expect((await call('save_findings', { student, course: 'Bio', searched: false })).error).toBe(false)
