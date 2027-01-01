@@ -40,9 +40,33 @@ describe('weighing', () => {
     expect(names(files)).toEqual(['exam', 'rumour'])
     for (const base of [0.1, 0.5, 0.9]) expect(names(withFindings([idea('rumour', base), idea('exam', base)], [found('exam', 'past_exam'), found('rumour', 'tip')]))[0]).toBe('exam')
   })
-  it('does not count the same past exam twice, never lowers, and keeps every idea', () => {
-    const counted = idea('a', 0.5, {}, ['it is in 2 past exams'])
-    expect(withFindings([counted], [found('a', 'past_exam')])[0]).toEqual(counted)
+  it('does not rank a topic lower because the past exam was also read from a file', () => {
+    const ideas = [idea('named', 0.5, {}, ['it is in 1 past exam']), idea('asked', 0.4), idea('basic', 0.7)]
+    const after = withFindings(ideas, [found('named', 'past_exam'), found('asked', 'past_exam')])
+    expect(names(after)).toEqual(['named', 'asked', 'basic'])
+    expect(after[0]!.importance.reasons).toEqual(['it is in 1 past exam'])
+  })
+  it('puts what the professor ruled out last, says who said so, and lets newer word bring it back', () => {
+    const ideas = [idea('series', 0.9), idea('limits', 0.5)]
+    const no = found('series', 'professor', { points: 'less', at: '2027-01-02T00:00:00.000Z' })
+    const after = withFindings(ideas, [no, found('series', 'tip')])
+    expect(names(after)).toEqual(['limits', 'series'])
+    const lines = examLines(after, { looked: NOW, items: [no] }, false).join('\n')
+    expect(lines).not.toMatch(/series: (high|medium|low)/)
+    expect(lines).toContain('Said not to be on it: series (your professor says it is not on the exam)')
+    expect(names(withFindings(ideas, [no, found('series', 'past_exam', { at: '2027-01-03T00:00:00.000Z' })]))[0]).toBe('series')
+    // A friend cannot rule anything out.
+    expect(withFindings(ideas, [found('series', 'tip', { points: 'less' })])[0]).toEqual(ideas[0])
+  })
+  it('weighs an old exam, or one by another teacher, below this year\'s outline', () => {
+    const order = (more: object) => withFindings([idea('series', 0.3), idea('limits', 0.3)], [found('series', 'past_exam', more), found('limits', 'outline')])
+    expect(names(order({ date: 'Final 2009' }))).toEqual(['limits', 'series'])
+    expect(names(order({ teacher: 'other' }))).toEqual(['limits', 'series'])
+    expect(names(order({ date: '2025' }))).toEqual(['series', 'limits'])
+    expect(names(order({}))).toEqual(['series', 'limits'])
+    expect(examLines(order({ date: 'Final 2009' }), { looked: NOW, items: [] }, false)).toContain('- series: medium, an older exam or another teacher asked it')
+  })
+  it('never lowers otherwise, and keeps every idea', () => {
     const ideas = [idea('a', 1), idea('b', 0.4), idea('c', 0)]
     const after = withFindings(ideas, [found('a', 'tip'), found('b', 'review'), found('not on the map', 'professor'), found(undefined, 'professor')])
     expect(after).toHaveLength(3)

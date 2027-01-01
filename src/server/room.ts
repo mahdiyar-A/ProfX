@@ -16,7 +16,7 @@ import type { Kind as IdeaKind, SituationName } from './teaching.ts'
 export type Profile = { goal?: string; language?: string; level?: Situation['level']; likes?: string; access?: string[] }
 /** Time runs per course: `until` is when this sitting ends, `deadline` is the test. */
 type Times = Record<string, { until?: string; deadline?: string }>
-type Student = { seen: string; profile: Profile; recent: (Situation['recent'][number] & { at: string; after?: string; said?: IdeaKind })[]; current?: string; times?: Times; /** Said for one course, so it does not colour the others. '' is what they said without naming one. */ facts?: Record<string, Pick<Profile, 'goal' | 'level'> & { at: string }> }
+type Student = { seen: string; profile: Profile; recent: (Situation['recent'][number] & { /** Came with a mark, and the idea that was marked. */ marked?: string; at: string; after?: string; said?: IdeaKind })[]; current?: string; times?: Times; /** Said for one course, so it does not colour the others. '' is what they said without naming one. */ facts?: Record<string, Pick<Profile, 'goal' | 'level'> & { at: string }> }
 /** Said at most once in a sitting, however long it gets. */
 const ONCE: MoveKind[] = ['park_it', 'take_a_break', 'zoom_out']
 /** Moves older than this belong to another sitting. */
@@ -135,9 +135,13 @@ export class Room {
   }
   /** What is known about them for this course. A beginner in one subject may be strong in another. */
   async about(course = ''): Promise<Profile> {
-    const { profile: { goal: _goal, level: _level, ...person }, facts } = await this.student()
+    const { profile: { goal: _goal, level: _level, ...person }, facts, times } = await this.student()
     const loose = facts?.['']
     const { at: _at, ...said } = { at: '', ...(loose && (!course || Date.parse(this.now()) - Date.parse(loose.at) < SITTING) && loose), ...facts?.[course] }
+    // That exam is over, and so is the goal that was set for it.
+    const own = facts?.[course]
+    const done = Date.parse(times?.[course]?.deadline ?? '')
+    if (own && Date.parse(own.at) <= done && done < Date.parse(this.now())) delete (said as Profile).goal
     return { ...person, ...said }
   }
   forget(): Promise<void> {
@@ -366,13 +370,19 @@ export class Room {
 
   // -------------------------------------------------------------- the next move
 
-  async next(ask: { intent: Intent; noticed?: SituationName[]; graded?: Situation['graded']; minutes?: number; deadline?: string; topic?: string; idea?: string; course?: string; hasMaterial?: boolean; justAnswered?: boolean; lesson?: string; kind?: IdeaKind; /** Only look: nobody acts on this move, so it does not count as made. */ peek?: boolean }): Promise<Move> {
+  async next(ask: { intent: Intent; noticed?: SituationName[]; graded?: Situation['graded']; minutes?: number; deadline?: string; topic?: string; idea?: string; course?: string; hasMaterial?: boolean; justAnswered?: boolean; lesson?: string; kind?: IdeaKind; /** Only look: nobody acts on this move, so it does not count as made. */ peek?: boolean; /** The idea that was just marked. next_step may be called right after it, for the same answer. */ marked?: string }): Promise<Move> {
     const said = ask.lesson ? (await this.lesson(ask.lesson)).lesson : undefined
     const course = ask.course ?? said?.course
     const [student, every, attempts, files, own] = await Promise.all([this.remember(ask, course), this.everyIdea(course), this.attempts(), this.files(), this.filesFor(course)])
     const { level } = await this.about(course)
     const recent = student.recent.filter((m) => Date.parse(m.at) > Date.parse(this.now()) - SITTING)
-    const wanted = ask.idea ?? ask.topic
+    const after = `${attempts.length}:${attempts.at(-1)?.id ?? ''}`
+    // The mark already brought a move. Asked again about the same answer, it must come out the same.
+    const twice = recent.at(-1)?.after === after && !ask.noticed?.length && ['teach', 'resume', 'unclear', 'quiz', 'exam'].includes(ask.intent) ? recent.at(-1)!.marked : undefined
+    if (twice) recent.pop()
+    // Without a lesson, the answer that was marked says what this is about.
+    const on = !said && (ask.marked ?? (twice && (!(ask.idea ?? ask.topic) || keyOf((ask.idea ?? ask.topic)!) === twice) ? twice : undefined))
+    const wanted = on || (ask.idea ?? ask.topic)
     const key = wanted ? keyOf(wanted) : ''
     const mine = ask.course ? every.filter((i) => i.courses.includes(ask.course!)) : every
     const named = (i: Idea) => i.id === key || [i.name, ...i.also].some((n) => keyOf(n) === key)
@@ -416,21 +426,25 @@ export class Room {
     const whole = !!ask.course && ['catchup', 'exam', 'map', 'resume', 'cheatsheet'].includes(ask.intent)
     const about = wanted && !whole && !asked && !focus && keyOf(wanted) !== keyOf(ask.course ?? '') && !files.some((f) => keyOf(f.course) === key || keyOf(f.name.replace(/\.[^.]+$/, '')) === key) ? [] : ideas
     const noticed = [...new Set([...(ask.noticed ?? []), ...((student.profile.access ?? []) as SituationName[])])]
+    const last = ask.intent === 'resume' && !wanted && !said && student.current ? await this.lesson(student.current).then((l) => l.lesson, () => undefined) : undefined
+    const unstarted = last && (!course || last.course === course) && ['teach', 'unstick', 'assignment'].includes(last.purpose) && last.steps.some((x) => x.question) && !last.waiting.length && !attempts.some((a) => a.lesson === last.id) && Date.parse(this.now()) - Date.parse(last.at) < 7 * 86_400_000
+    // What they bring themselves comes before the plan.
+    const days = times.deadline && !ask.hasMaterial ? daysTo(times.deadline, this.now()) : 0
+    const today = days ? planToday(about, attempts, this.now(), days, times.minutes) : []
     const move = decide({
       now: this.now(), intent: ask.intent, noticed, graded: ask.graded ?? 'unknown', hasMaterial: !!ask.hasMaterial || own.length > 0,
       ideas: about, attempts, recent, quiet: !!ask.peek || (isTest && !finished),
       // Only what they did alone, in this course, says they are past the start.
       level: level ?? (attempts.some((a) => a.result === 'right' && alone(a) && a.confidence !== 1 && about.some((i) => i.id === a.idea)) ? 'some' : 'beginner'),
-      justAnswered: !!ask.justAnswered || (!!answered && focus?.id === answered.idea), ...(quizzed && { quizzed }), quizOpen: testing && isTest && !finished, lessonOpen,
-      ...times,
+      justAnswered: !!on || (!!answered && focus?.id === answered.idea), ...(quizzed && { quizzed }), quizOpen: testing && isTest && !finished, lessonOpen, named: !!asked && asked.id === focus?.id && !ask.marked && !twice || (!!(ask.marked || twice) && recent.at(-1)?.rule === 'stays here'),
+      ...(unstarted && { unstarted: { id: last.id, title: last.title } }), ...(today.length && { plan: { today, last: days === 1 } }), ...times,
       ...(focus && { focus }), ...(ask.topic && { topic: ask.topic }), ...(ask.kind && { kind: ask.kind }),
     })
     // Asking twice after the same answer gives one move.
-    const after = `${attempts.length}:${attempts.at(-1)?.id ?? ''}`
     const before = recent.at(-1)
     // Saying "I don't know" again is news, although no answer was saved.
     if (!ask.peek && !(attempts.length && !lost && before?.kind === move.kind && before.idea === move.idea && before.after === after)) await this.change<Student>('student', this.owner, (s) => {
-      const moves = [...s.recent, { at: this.now(), after, kind: move.kind as MoveKind, rule: move.rule, ...(move.idea && { idea: move.idea }), ...(move.then && { then: move.then }), ...(ask.kind && { said: ask.kind }) }]
+      const moves = [...(twice ? s.recent.slice(0, -1) : s.recent), { ...(ask.marked && { marked: ask.marked }), at: this.now(), after, kind: move.kind as MoveKind, rule: move.rule, ...(move.idea && { idea: move.idea }), ...(move.then && { then: move.then }), ...(ask.kind && { said: ask.kind }) }]
       return { ...s, recent: moves.filter((m, i) => i >= moves.length - 12 || (ONCE.includes(m.kind) && Date.parse(m.at) > Date.parse(this.now()) - SITTING)) }
     })
     if (move.kind === 'debrief' && said && !quizzed?.waiting) await this.change<SavedLesson>('lesson', said.id, (l) => ({ ...l, debriefed: true }))
@@ -446,6 +460,15 @@ export class Room {
       ...s, times: { ...s.times, [course]: { ...s.times?.[course], ...time } },
       ...(access.length && { profile: { ...s.profile, access: [...new Set([...(s.profile.access ?? []), ...access])] } }),
     }))
+  }
+  /** The course with the next exam, within three weeks. */
+  async nearestExam(): Promise<string | undefined> {
+    const { times, recent } = await this.student()
+    const now = Date.parse(this.now())
+    // In the middle of something, "what next" is about that.
+    if (recent.some((m) => now - Date.parse(m.at) < 30 * 60_000)) return undefined
+    const soon = Object.entries(times ?? {}).flatMap(([course, t]) => (course && t.deadline ? [{ course, left: Date.parse(t.deadline) - now }] : []))
+    return soon.filter((x) => x.left > 0 && x.left < 21 * 86_400_000).sort((a, b) => a.left - b.left)[0]?.course
   }
   time(student: Student, course = ''): { minutes?: number; deadline?: string } {
     const now = Date.parse(this.now())
@@ -648,8 +671,8 @@ export class Room {
     return { mark, ...after, ...(after.move.kind === 'fix_basic' && lesson.purpose !== 'exam' && { trace: await this.trace(question.idea!, after.move.idea!) }) }
   }
 
-  private async after(idea: string, more: { intent: Intent; course?: string; lesson?: string; peek?: boolean }): Promise<{ state: IdeaState; move: Move }> {
-    const move = await this.next({ graded: 'no', idea, justAnswered: true, ...more })
+  private async after(idea: string, more: { intent: Intent; course?: string; lesson?: string; peek?: boolean; marked?: string }): Promise<{ state: IdeaState; move: Move }> {
+    const move = await this.next({ graded: 'no', marked: idea, ...more })
     return { state: stateOf((await this.attempts()).filter((a) => a.idea === idea), this.now()), move }
   }
 

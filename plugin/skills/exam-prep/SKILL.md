@@ -21,7 +21,7 @@ Only when `next_step` says nobody has looked yet. Ask once if a web search is fi
 
 Only public pages, and only how someone teaches and tests. Nothing personal. Skip a page that blocks reading. Never use a leaked exam that has not been given yet: leave it closed and say why in one line.
 
-Then call `save_findings` with the source of each thing, also when the list is empty or they said no. Something the professor said in class is `professor`, what others heard is `tip`. Show the student the likely topics as `next_step` returns them, short. They are not a promise.
+Then call `save_findings` with the source of each thing, also when the list is empty or they said no. Something the professor said in class is `professor`, what others heard is `tip`. If it says a topic will not be on the exam, set `points` to "less". For a past exam, give its `date`, and say in `teacher` whether the teacher they have now wrote it. Show the student the likely topics as `next_step` returns them, short. They are not a promise.
 
 ## Read past papers
 - Leave the answer key closed until they have tried.

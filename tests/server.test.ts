@@ -96,7 +96,7 @@ describe('over a real connection', () => {
     expect((await call('answer', { lesson, attempt: 'attempt-3', question: talk, response: 'Loss means the net is full so send less', hints: 0, helped: false })).data).toMatchObject({ waiting: true })
     expect((await call('next_step', { student, intent: 'teach', lesson })).text).toMatch(/WAITING FOR YOU[\s\S]*send less/)
     expect((await call('grade_answer', { student, lesson, question: talk, covered: [true] })).error).toBe(true)
-    expect((await call('grade_answer', { student, lesson, question: talk, covered: [true, true] })).text).toMatch(/right[\s\S]*practised/)
+    expect((await call('grade_answer', { student, lesson, question: talk, covered: [true, true] })).text).toMatch(/right[\s\S]*learning/)
     expect((await call('grade_answer', { student, lesson, question: talk, covered: [true, true] })).text).toContain('no answer to grade')
 
     time += 3 * 86_400_000
@@ -105,7 +105,9 @@ describe('over a real connection', () => {
     const quiz = await call('teach', { student, title: 'Again', purpose: 'review', ideas: ['congestion controls'], steps: [{ kind: 'check', say: 'q', question: { ask: 'A call centre is swamped. By the same idea, new calls should be ___', because: 'b', newContext: true, answer: { type: 'blank', accept: ['reduced', 'fewer'] } } }] })
     const l2 = lessonIn(quiz.text)
     const q2 = (await call('get_lesson', { lesson: l2 })).data.lesson.steps[0].question.id
-    expect((await call('answer', { lesson: l2, attempt: 'attempt-4', question: q2, response: 'Reduced', hints: 0, helped: false })).data.level).toBe('proven')
+    expect((await call('answer', { lesson: l2, attempt: 'attempt-4', question: q2, response: 'Reduced', hints: 0, helped: false })).data.level).toBe('practised')
+    time += 4 * 86_400_000
+    expect((await call('answer', { lesson: l2, attempt: 'attempt-5', question: q2, response: 'Fewer', hints: 0, helped: false })).data.level).toBe('proven')
   })
 
   it('reads files, checks quotes and builds a ranked map', async () => {

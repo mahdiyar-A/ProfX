@@ -1,5 +1,5 @@
 /** What a whole sitting shows and no single answer does. Worked out from the record each time, never stored, and every sign carries its evidence. */
-import { alone, type Attempt } from './student.ts'
+import { alone, TOO_FAST, type Attempt } from './student.ts'
 
 export type Sign = 'help_every_time' | 'up_and_down' | 'fading' | 'racing'
 export type Sitting = {
@@ -16,8 +16,6 @@ const MINUTE = 60_000
 const BREAK = 30 * MINUTE
 /** They were away, not thinking. */
 const AWAY = 10 * MINUTE
-/** Nobody reads a question and its options this fast. */
-const TOO_FAST = 4
 
 const solo = (a: Attempt) => a.result === 'right' && alone(a) && a.confidence !== 1
 const worth = (list: Attempt[]) => list.reduce((sum, a) => sum + (a.result === 'wrong' ? 0 : a.result === 'right' && alone(a) ? 1 : 0.5), 0) / list.length

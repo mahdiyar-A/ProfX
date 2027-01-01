@@ -29,6 +29,10 @@ const GAPS = [1, 3, 7, 14, 30, 60]
 /** A night's sleep apart, without punishing someone who studies at 11 pm and again at 8 pm. */
 const LATER_DAY = 0.75 * DAY
 
+/** Nobody reads a question and its options faster than this, in seconds. */
+export const TOO_FAST = 4
+/** A quick typed answer still counts: they may just know it. */
+const tooFast = (a: Attempt): boolean => a.guessable && a.seconds !== undefined && a.seconds < TOO_FAST
 export const alone = (a: Attempt): boolean => a.hints === 0 && !a.helped
 
 export function stateOf(attempts: readonly Attempt[], now: string): IdeaState {
@@ -40,19 +44,21 @@ export function stateOf(attempts: readonly Attempt[], now: string): IdeaState {
   let practisedAt = Infinity
   let due: number | undefined
   let unaided = 0
+  let missed = false
   for (const a of sorted) {
     const at = Date.parse(a.at)
     if (level === 'new') level = 'learning'
     if (a.result === 'wrong') {
       streak = []
       days = 0
+      missed = true
       practisedAt = Infinity
       level = 'learning'
       due = at + DAY
       continue
     }
     // Help, half answers and admitted guesses do not count for or against.
-    if (a.result === 'partly' || !alone(a) || a.confidence === 1) continue
+    if (a.result === 'partly' || !alone(a) || a.confidence === 1 || tooFast(a)) continue
     unaided++
     if (!streak.some((s) => s.question === a.question && s.lesson === a.lesson)) streak.push(a)
     else if (at - lastDay < LATER_DAY) continue
@@ -60,8 +66,9 @@ export function stateOf(attempts: readonly Attempt[], now: string): IdeaState {
       days++
       lastDay = at
     }
+    // After a miss, two in a row are too often luck.
     const solid = streak.filter((s) => !s.guessable).length
-    if (level === 'learning' && (streak.length >= 3 || (streak.length >= 2 && solid >= 1))) {
+    if (level === 'learning' && (streak.length >= (missed ? 4 : 3) || (streak.length >= (missed ? 3 : 2) && solid >= 1))) {
       level = 'practised'
       practisedAt = at
     }

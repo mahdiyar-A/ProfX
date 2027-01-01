@@ -3,7 +3,7 @@ import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables, type 
 
 export type ToolText = { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean }
 
-export const app = new App({ name: 'ProfX', version: '0.1.0' }, { availableDisplayModes: ['inline', 'fullscreen'] })
+export const app = new App({ name: 'ProfX', version: '0.2.0' }, { availableDisplayModes: ['inline', 'fullscreen'] })
 
 export const textOf = (r: ToolText) => (r.content ?? []).map((c) => c.text ?? '').join('\n')
 
