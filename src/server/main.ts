@@ -41,7 +41,7 @@ if (process.argv.includes('--hello')) {
 } else if (process.argv[2] === '--hear') {
   // A second process that only writes one recording. It ends when the ProfX that started it is gone.
   process.stdin.resume().on('error', () => process.exit()).on('close', () => process.exit())
-  await hear(process.argv[3]!, process.argv[4]!, Number(process.argv[5]), (h) => { process.stdout.write(`${JSON.stringify(h)}\n`) })
+  await hear(process.argv[3]!, process.argv[4]!, Number(process.argv[5]), (h) => { process.stdout.write(`${JSON.stringify(h)}\n`) }, process.argv[6]?.split('/').filter(Boolean))
   process.stdin.destroy()
 } else if (process.argv.includes('--stdio')) {
   // Standard output carries the protocol, so nothing else may be printed there.

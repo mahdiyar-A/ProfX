@@ -17,6 +17,7 @@ rmSync('plugin/server', { recursive: true, force: true })
 mkdirSync('plugin/server/screens', { recursive: true })
 cpSync('dist/profx.js', 'plugin/server/profx.js')
 cpSync('dist/screens', 'plugin/server/screens', { recursive: true })
+cpSync('vendor/heart/data', 'plugin/server/voice', { recursive: true })
 // The server is an ES module, wherever it is unpacked.
 writeFileSync('plugin/server/package.json', json({ type: 'module' }))
 
@@ -33,6 +34,12 @@ Downloaded onto the student's computer, only after their yes, to turn recordings
 - FFmpeg, run as a program of its own. GPL-3.0, https://ffmpeg.org, built by https://github.com/eugeneware/ffmpeg-static
 
 Included:
+
+Heart, the voice that reads aloud, from mesm-tts
+
+${['NOTICE', 'LICENSE'].map((f) => readFileSync(join('vendor/heart', f), 'utf8').trim()).join('\n\n')}
+
+---
 
 ${licences.join('\n\n---\n\n')}
 `)

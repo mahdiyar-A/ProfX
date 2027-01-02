@@ -1,4 +1,4 @@
-/** Reads the card aloud with the voices this computer already has, and marks the words as they are said. */
+/** Reads the card aloud, in ProfX's own English voice or one this computer already has, and marks the words as they are said. */
 import { useEffect, useRef, useState } from 'react'
 import { powers } from '../shared/words.ts'
 import { call } from './host.ts'
@@ -82,6 +82,67 @@ function mark(s?: Sentence, from = 0, length = 0): void {
   })))
 }
 
+// ---------------------------------------------------------------- the voice that comes with ProfX
+
+type Voice = Pick<SpeechSynthesisVoice, 'name' | 'voiceURI' | 'lang' | 'localService' | 'default'>
+const HEART: Voice = { name: 'Heart', voiceURI: 'profx-heart', lang: 'en-US', localService: true, default: true }
+/** What a browser's own speech has too, so the reading below does not care who speaks. */
+type Speech = { text: string; rate: number; onstart: ((e: object) => void) | null; onend: ((e: object) => void) | null; onerror: ((e: { error: string }) => void) | null; onboundary: ((e: { name: string; charIndex: number; charLength: number }) => void) | null }
+/** Longer than this, a sentence is made in parts: a chat may refuse a large answer. */
+const PART = 200
+type Clip = { sound: string; rate: number; marks: [number, number][] }
+let clips: { key: string; clip: Promise<Clip> }[] = []
+let out: AudioContext | undefined
+let singing: { u: Speech; end?: () => void } | undefined
+
+/** The part that is made at once: to a comma or a space if there is one. */
+const part = (text: string) => { if (text.length <= PART) return text; const t = text.slice(0, PART); const at = Math.max(t.lastIndexOf(', '), t.lastIndexOf('; ')); return t.slice(0, (at > PART / 3 ? at : t.lastIndexOf(' ')) + 1 || PART) }
+
+/** Asked once for each sentence and speed. The last few stay, for a step back. */
+function clipOf(lesson: string, text: string, rate: number): Promise<Clip> {
+  const key = `${rate} ${text}`
+  const have = clips.find((c) => c.key === key)
+  if (have) return have.clip
+  const clip = call<Clip>('say', { lesson, text, rate })
+  clip.catch(() => { clips = clips.filter((c) => c.clip !== clip) })
+  clips = [...clips.slice(-7), { key, clip }]
+  return clip
+}
+
+/** Browsers allow sound only from a press, so this runs in the press itself. */
+const wake = () => { out ??= new AudioContext(); void out.resume() }
+
+const quiet = () => { const s = singing; singing = undefined; s?.end?.() }
+
+async function sing(u: Speech, lesson: string): Promise<void> {
+  quiet()
+  const mine: NonNullable<typeof singing> = (singing = { u })
+  try {
+    const { sound, rate, marks } = await clipOf(lesson, u.text, u.rate)
+    await out!.resume()
+    if (singing !== mine) return
+    u.onstart?.({})
+    if (!sound) { singing = undefined; return u.onend?.({}) }
+    const bytes = atob(sound)
+    const buffer = out!.createBuffer(1, bytes.length, rate)
+    const wave = buffer.getChannelData(0)
+    for (let i = 0; i < bytes.length; i++) { const v = bytes.charCodeAt(i) / 127.5 - 1; wave[i] = (Math.sign(v) * (256 ** Math.abs(v) - 1)) / 255 }
+    const source = out!.createBufferSource()
+    source.buffer = buffer
+    source.connect(out!.destination)
+    const began = out!.currentTime
+    let next = 0
+    const tick = setInterval(() => {
+      let now: number | undefined
+      while (next < marks.length && marks[next]![1] <= out!.currentTime - began) now = marks[next++]![0]
+      if (now !== undefined) u.onboundary?.({ name: 'word', charIndex: now, charLength: 0 })
+    }, 40)
+    mine.end = () => { clearInterval(tick); source.onended = null; source.stop() }
+    source.onended = () => { clearInterval(tick); if (singing === mine) { singing = undefined; u.onend?.({}) } }
+    source.start()
+  } catch { if (singing === mine) { singing = undefined; u.onerror?.({ error: 'no-sound' }) } }
+}
+
 // ---------------------------------------------------------------- who says it
 
 const main = (code: string) => code.toLowerCase().split(/[-_]/)[0]!
@@ -96,8 +157,8 @@ function languageOf(written: string | undefined, text: string): string {
 }
 
 /** Voices for a language, the best first. One on the computer itself comes before one that sends the words away. */
-function voicesFor(all: SpeechSynthesisVoice[], language: string): SpeechSynthesisVoice[] {
-  const worth = (v: SpeechSynthesisVoice) => (v.localService ? 4 : 0) + ([language, navigator.language].includes(v.lang.replace('_', '-')) ? 2 : 0) + (v.default ? 1 : 0)
+function voicesFor(all: Voice[], language: string): Voice[] {
+  const worth = (v: Voice) => (v === HEART ? 8 : 0) + (v.localService ? 4 : 0) + ([language, navigator.language].includes(v.lang.replace('_', '-')) ? 2 : 0) + (v.default ? 1 : 0)
   const fits = (code: string) => main(code) === main(language) || [named(code), named(code, main(code))].some((n) => language.toLowerCase().startsWith(n.toLowerCase()))
   return all.filter((v) => fits(v.lang)).sort((a, b) => worth(b) - worth(a))
 }
@@ -123,15 +184,17 @@ const Icon = ({ name }: { name: keyof typeof ICON }) => <svg viewBox="0 0 24 24"
 const LABEL = { off: 'Listen', on: 'Pause', paused: 'Keep listening' }
 
 /** One small button until it is playing. It stops when anything in `until` changes: an answer, or a card that locks. */
-export function Listen({ language: written, until = [] }: { language: string | undefined; until?: unknown[] }) {
-  const [all, setAll] = useState<SpeechSynthesisVoice[]>([])
+export function Listen({ lesson, language: written, until = [] }: { lesson: string; language: string | undefined; until?: unknown[] }) {
+  const [own, setOwn] = useState<Voice[]>([])
+  const [heart, setHeart] = useState(false)
+  const all = heart ? [HEART, ...own] : own
   const [state, setState] = useState<'off' | 'on' | 'paused'>('off')
   const [told, setTold] = useState<string>()
   const [, setChosen] = useState(choice)
   const box = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   /** Where the reading is. `at` is the last word that began, so a pause or a new speed goes on from there. */
-  const now = useRef<{ list: Sentence[]; i: number; at: number; said?: SpeechSynthesisUtterance | undefined; run?: object | undefined }>({ list: [], i: 0, at: 0 })
+  const now = useRef<{ list: Sentence[]; i: number; at: number; said?: Speech | undefined; run?: object | undefined }>({ list: [], i: 0, at: 0 })
   const timer = useRef(0)
   const words = useRef(false)
   const heard = useRef(new Set<string>())
@@ -139,10 +202,11 @@ export function Listen({ language: written, until = [] }: { language: string | u
   const card = () => box.current!.parentElement!
   const language = () => languageOf(written, card().textContent)
 
+  useEffect(() => { setHeart('AudioContext' in window && voicesFor([HEART], language()).length > 0) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const synth = window.speechSynthesis
     if (!synth) return
-    const look = () => setAll(synth.getVoices())
+    const look = () => setOwn(synth.getVoices())
     look()
     synth.addEventListener?.('voiceschanged', look)
     return () => synth.removeEventListener?.('voiceschanged', look)
@@ -154,7 +218,8 @@ export function Listen({ language: written, until = [] }: { language: string | u
     clearTimeout(timer.current)
     mark()
     // Another card may be speaking, and this would silence it.
-    if (said) speechSynthesis.cancel()
+    if (said && singing?.u === said) quiet()
+    else if (said) window.speechSynthesis?.cancel()
   }
   const stop = (why?: string) => {
     if (box.current?.contains(document.activeElement)) button.current?.focus()
@@ -162,18 +227,25 @@ export function Listen({ language: written, until = [] }: { language: string | u
     setState('off')
     setTold(why)
   }
-  const speak = () => {
+  const speak = (voices = all) => {
     const n = now.current
     const s = n.list[n.i]
     if (!s) return stop()
-    const list = voicesFor(all, language())
+    const list = voicesFor(voices, language())
     const voice = list.find((v) => v.name === choice.voices[main(v.lang)]) ?? list[0]!
     const from = n.at
-    const u = (n.said = new SpeechSynthesisUtterance(s.text.slice(from)))
-    u.voice = voice
-    u.lang = voice.lang
+    const rest = s.text.slice(from)
+    const ours = voice === HEART
+    const text = ours ? part(rest) : rest
+    const u: Speech = (n.said = ours ? { text, rate: 1, onstart: null, onend: null, onerror: null, onboundary: null } : Object.assign(new SpeechSynthesisUtterance(text), { voice, lang: voice.lang }) as Speech)
     u.rate = choice.rate
-    const fail = () => stop('No sound came from this computer’s voice. You can still read it here.')
+    const fail = () => {
+      // Then one of the computer's own voices goes on from the same word.
+      if (ours) setHeart(false)
+      if (!ours || !voicesFor(own, language()).length) return stop('No sound came from the voice. You can still read it here.')
+      hush()
+      speak(own)
+    }
     timer.current = window.setTimeout(fail, PATIENCE)
     let began = false
     u.onstart = () => { if (n.said === u) { began = true; clearTimeout(timer.current); if (!words.current) mark(s, 0, s.text.length) } }
@@ -187,15 +259,20 @@ export function Listen({ language: written, until = [] }: { language: string | u
     }
     const asked = performance.now()
     // A muted page, or an app that cannot speak, reports the end at once without ever starting.
-    u.onend = () => { if (n.said === u) { if (!began && performance.now() - asked < 100) return fail(); clearTimeout(timer.current); heard.current.add(s.text); n.i++; n.at = 0; speak() } }
+    u.onend = () => { if (n.said === u) { if (!began && performance.now() - asked < 100) return fail(); clearTimeout(timer.current); if (text.length < rest.length) n.at = from + text.length; else { heard.current.add(s.text); n.i++; n.at = 0 } speak(voices) } }
     // Another card began to speak. That is not a fault.
     u.onerror = (e) => { if (n.said === u) { n.said = undefined; if (e.error === 'interrupted' || e.error === 'canceled') stop(); else fail() } }
-    speechSynthesis.speak(u)
+    if (!ours) return speechSynthesis.speak(u as unknown as SpeechSynthesisUtterance)
+    void sing(u, lesson)
+    // Made while this one is said, so there is no gap.
+    const next = text.length < rest.length ? rest.slice(text.length) : n.list[n.i + 1]?.text
+    if (next) clipOf(lesson, part(next), choice.rate).catch(() => undefined)
   }
   const start = () => {
     setState('on')
     // One voice at a time, also when it is another card that speaks.
-    speechSynthesis.cancel()
+    window.speechSynthesis?.cancel()
+    if (heart) wake()
     speak()
   }
   const press = async () => {
@@ -205,6 +282,7 @@ export function Listen({ language: written, until = [] }: { language: string | u
     const lang = language()
     const voice = voicesFor(all, lang)[0]
     if (!voice) return setTold(`This computer has no voice for ${named(lang)}. You can add one in its settings.`)
+    if (heart) wake()
     setState('on')
     const run = {}
     now.current = { list: [], i: 0, at: 0, run }

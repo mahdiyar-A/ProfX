@@ -35,7 +35,7 @@ describe('over a real connection', () => {
     const { tools } = await client.listTools()
     const hidden = (t: (typeof tools)[number]) => (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility?.includes('app')
     expect(tools.filter((t) => !hidden(t)).map((t) => t.name).sort()).toEqual(['add_files', 'add_text', 'change_lesson', 'grade_answer', 'next_step', 'read_material', 'save_findings', 'save_ideas', 'save_note', 'show', 'teach'])
-    expect(tools.filter(hidden)).toHaveLength(10)
+    expect(tools.filter(hidden)).toHaveLength(11)
     expect(JSON.stringify(tools.filter((t) => !hidden(t))).length).toBeLessThan(32_000)
   })
   it('says its real version, and what Claude has to know about listening and recordings', async () => {

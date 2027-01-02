@@ -251,3 +251,23 @@ The installed 1.4.0 was tried as a new student would use it.
 In the last case the card went back to its button and said nothing. Now it says that no sound came and that the text can still be read.
 
 Whether cards in a Claude chat can speak is still not known.
+
+## 1.5.0 (2 January 2027)
+
+### Read aloud
+- ProfX brings its own English voice (1.7 MB). It is made on the student's computer, with no download and no internet. The computer's own voices stay as a choice, for other languages, and when the new one cannot play.
+- About 3,000 school and university terms, from maths to law and nursing, were put through the voice and read through. About 800 names and terms it says wrong now have their right sounds built in.
+- It learns. The teacher gives the sounds of new names and terms with a lesson. They are kept and used in every later chat.
+- Units, formulas in plain letters, substances, abbreviations, Roman numerals, ratios and course codes are said as a teacher says them.
+
+### Recordings
+- The recogniser is told the rare words of the course. On 14 hard terms in 11 spoken sentences, it wrote 8 right instead of 4. Three ordinary sentences did not change.
+- The teacher sees the terms of the course beside what was written, to recognise the others.
+
+### Result
+- All unit tests and all screen tests pass. A screen test measures real sound from the card.
+
+### Not tested yet
+- The new voice inside a real Claude chat, on a Mac, and on a phone.
+- The list was checked by its written sounds, not by ear. A few less common names may still be a little off.
+- The recording test used a computer voice, not a real lecture.

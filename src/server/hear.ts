@@ -3,6 +3,7 @@
  * It prints one line of JSON for each finished piece.
  */
 import { spawn } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import type { Line } from '../shared/material.ts'
@@ -12,7 +13,7 @@ export type Heard = { upTo: number; lines: Line[]; end?: true }
 /** The parts of the speech library that are used here. */
 type Library = {
   createOfflineRecognizer(config: object): object
-  createOfflineStream(recognizer: object): object
+  createOfflineStream(recognizer: object, words?: string): object
   acceptWaveformOffline(stream: object, sound: { samples: Float32Array; sampleRate: number }): void
   decodeOfflineStream(recognizer: object, stream: object): void
   getOfflineStreamResultAsJson(stream: object): string
@@ -61,17 +62,38 @@ export function sentences(tokens: readonly string[], times: readonly number[], f
   return lines
 }
 
+/** The words the model does not know as a whole, so it is likely to write something else. Common words are one or two parts for it. */
+export function rare(words: readonly string[], parts: ReadonlySet<string>): string[] {
+  const count = (word: string) => {
+    const w = `▁${word}`
+    let n = 0
+    for (let at = 0; at < w.length; n++) {
+      let end = w.length
+      while (end > at && !parts.has(w.slice(at, end))) end--
+      if (end === at) return 0
+      at = end
+    }
+    return n
+  }
+  return words.filter((w) => count(w) > 2).slice(0, 100)
+}
+
 /** `kit`: the folder with the downloaded speech library, model and converter. */
-export async function hear(kit: string, path: string, from: number, print: (h: Heard) => void): Promise<void> {
+export async function hear(kit: string, path: string, from: number, print: (h: Heard) => void, words: readonly string[] = []): Promise<void> {
   const library = createRequire(import.meta.url)(join(kit, 'library', 'package', 'sherpa-onnx.node')) as Library
   const model = (name: string) => join(kit, name)
+  const parts = readFileSync(model('tokens.txt'), 'utf8').trimEnd().split('\n').map((l) => l.slice(0, l.lastIndexOf(' ')))
+  const terms = rare(words, new Set(parts)).join('/')
+  // The library wants the parts with their rank. The first 275 are letters and marks, without one.
+  if (terms) writeFileSync(model('parts.txt'), parts.slice(0, -1).map((p, i) => `${p}\t${i < 275 ? 0 : 274 - i}\n`).join(''))
   const recognizer = library.createOfflineRecognizer({
+    ...(terms && { decodingMethod: 'modified_beam_search', maxActivePaths: 4, hotwordsScore: 4 }),
     featConfig: { sampleRate: RATE, featureDim: 80 },
-    modelConfig: { transducer: { encoder: model('encoder.int4.onnx'), decoder: model('decoder.int8.onnx'), joiner: model('joiner.int8.onnx') }, tokens: model('tokens.txt'), modelType: 'nemo_transducer', numThreads: 2, provider: 'cpu' },
+    modelConfig: { transducer: { encoder: model('encoder.int4.onnx'), decoder: model('decoder.int8.onnx'), joiner: model('joiner.int8.onnx') }, tokens: model('tokens.txt'), modelType: 'nemo_transducer', numThreads: 2, provider: 'cpu', ...(terms && { modelingUnit: 'bpe', bpeVocab: model('parts.txt') }) },
   })
   const write = (sound: Float32Array, at: number): Line[] => {
     if (silent(sound)) return []
-    const stream = library.createOfflineStream(recognizer)
+    const stream = terms ? library.createOfflineStream(recognizer, terms) : library.createOfflineStream(recognizer)
     library.acceptWaveformOffline(stream, { samples: sound, sampleRate: RATE })
     library.decodeOfflineStream(recognizer, stream)
     const { tokens, timestamps } = JSON.parse(library.getOfflineStreamResultAsJson(stream)) as { tokens: string[]; timestamps: number[] }

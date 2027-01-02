@@ -20,7 +20,7 @@ import type { Store } from './store.ts'
 export type Ear = {
   /** Its length in seconds, or nothing when it cannot be opened or has no sound. */
   length(path: string): Promise<number | undefined>
-  hear(path: string, from: number, signal: AbortSignal): AsyncIterable<Heard>
+  hear(path: string, from: number, signal: AbortSignal, /** Words that may be said in it. */ words: string[]): AsyncIterable<Heard>
 }
 
 const TRIES = 3
@@ -38,8 +38,8 @@ export function speechEar(dir: string): Ear {
         done(time && /Stream #.*Audio:/.test(said) ? Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]) : undefined)
       })
     }),
-    async *hear(path, from, signal) {
-      const child = spawn(process.execPath, [process.argv[1]!, '--hear', dir, path, String(from)], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+    async *hear(path, from, signal, words) {
+      const child = spawn(process.execPath, [process.argv[1]!, '--hear', dir, path, String(from), words.join('/')], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
       const stop = () => child.kill()
       signal.addEventListener('abort', stop)
       const gone = new Promise<string>((done) => { child.once('exit', (code, by) => done(String(by ?? code))); child.once('error', (e) => done(e.message)) })
@@ -103,12 +103,13 @@ export function recordings(setup: { home: string; store: Store; code: string; /*
     if (!(await allowed(file.recording.path))) return void (await fail('the file is not where it was. Ask where it is now, and add it again.'))
     const seconds = file.recording.seconds ?? (await ear.length(file.recording.path))
     if (!seconds) return void (await fail(BROKEN))
+    const { words } = await r.terms(file.course)
     let now = await r.setRecording(file.id, () => ({ seconds }))
     for (let tries = 0; tries < TRIES && !closing.signal.aborted && now?.recording?.state === 'waiting'; ) {
       const stop = new AbortController()
       current = { id: file.id, stop }
       const from = now.recording.upTo
-      for await (const h of ear.hear(now.recording.path, from, AbortSignal.any([stop.signal, closing.signal]))) {
+      for await (const h of ear.hear(now.recording.path, from, AbortSignal.any([stop.signal, closing.signal]), tries ? [] : words)) {
         now = h.upTo === 0 ? await fail(BROKEN) : await r.addSpeech(file.id, h.upTo, h.lines, h.end)
         // Stopped or deleted meanwhile, in this chat or another one.
         if (now?.recording?.state !== 'waiting' || (await answer()) !== 'yes') break

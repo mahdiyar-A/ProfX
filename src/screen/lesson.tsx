@@ -154,7 +154,7 @@ function Message({ text, wait = false }: { text: string; wait?: boolean }) {
 function Sheet({ lesson, big }: { lesson: Open; big: boolean }) {
   return (
     <main className="sheet" dir={direction(lesson)}>
-      <Listen language={lesson.language} />
+      <Listen lesson={lesson.id} language={lesson.language} />
       <Text as="h1">{lesson.title}</Text>
       {lesson.steps.map((s) => (
         <section key={s.id}>
@@ -286,7 +286,7 @@ function StepView({ step, lesson, known, closed, trace, big, cue, onTry, onOver,
 
   return (
     <article className={wide ? 'step wide' : 'step'}>
-      <Listen language={lesson.language} until={[closed, k, other]} />
+      <Listen lesson={lesson.id} language={lesson.language} until={[closed, k, other]} />
       {step.from !== 'teacher' && <p className="speaker">{step.from === 'classmate' ? 'A classmate says' : 'The assistant adds'}</p>}
       {step.title && <Text as="h2">{step.title}</Text>}
       <Text className="say">{step.say}</Text>

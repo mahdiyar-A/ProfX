@@ -13,12 +13,14 @@ import { checkQuote, IdeaInput, keyOf, mergeIdeas, timeOf, type Idea } from './i
 import { Conflict, type Doc, type Kind, type Store } from './store.ts'
 import { alone, bestWay, calibration, falseConfidence, patterns, stateOf, studyHabits, type Attempt, type IdeaState } from './student.ts'
 import { repair } from './guide.ts'
+import { bare, hardWords } from './terms.ts'
+import { sound } from './voice.ts'
 import type { Kind as IdeaKind, SituationName } from './teaching.ts'
 
 export type Profile = { goal?: string; language?: string; level?: Situation['level']; /** How they want this course: just explained, to read, or to learn with questions. */ mode?: Mode; likes?: string; access?: string[] }
 /** Time runs per course: `until` is when this sitting ends, `deadline` is the test. */
 type Times = Record<string, { until?: string; deadline?: string }>
-type Student = { seen: string; /** Ideas they read to the end, kept also when the lesson itself is not. */ read?: string[]; profile: Profile; recent: (Situation['recent'][number] & { /** Came with a mark, and the idea that was marked. */ marked?: string; at: string; after?: string; said?: IdeaKind; mode?: Mode })[]; current?: string; /** Ways that did not open an idea before it was put aside. */ tried?: Record<string, MoveKind[]>; times?: Times; /** Said for one course, so it does not colour the others. '' is what they said without naming one. */ facts?: Record<string, Pick<Profile, 'goal' | 'level' | 'mode'> & { at: string }> }
+type Student = { seen: string; /** Ideas they read to the end, kept also when the lesson itself is not. */ read?: string[]; profile: Profile; recent: (Situation['recent'][number] & { /** Came with a mark, and the idea that was marked. */ marked?: string; at: string; after?: string; said?: IdeaKind; mode?: Mode })[]; current?: string; /** Ways that did not open an idea before it was put aside. */ tried?: Record<string, MoveKind[]>; times?: Times; /** Said for one course, so it does not colour the others. '' is what they said without naming one. */ facts?: Record<string, Pick<Profile, 'goal' | 'level' | 'mode'> & { at: string }>; /** How words are said, in IPA, learned as they come up. Used in every later chat. */ sounds?: Record<string, string>; /** Words the teacher was asked about once. */ asked?: string[] }
 /** Said at most once in a sitting, however long it gets. */
 const ONCE: MoveKind[] = ['park_it', 'take_a_break', 'zoom_out']
 const ONCE_RULES = ['time is up', 'racing', 'still racing', 'look back', 'tired, nothing new']
@@ -79,7 +81,7 @@ const CODE = /^profx(-[2-9a-hjkmnp-tv-z]{5}){4}$/
 /** The store never sees the code itself, so a leaked database does not open anyone's progress. */
 const ownerOf = (code: string) => createHash('sha256').update(code).digest('hex').slice(0, 40)
 
-const LIMIT = { files: 80, ideas: 400, lessons: 400, lesson: 600_000, steps: 60, attempts: 5000, attemptsPerLesson: 300, lessonBytes: 60_000_000, notes: 500, findings: 60, bytes: 60_000_000, imageBytes: 400_000 }
+const LIMIT = { files: 80, ideas: 400, lessons: 400, lesson: 600_000, steps: 60, attempts: 5000, attemptsPerLesson: 300, lessonBytes: 60_000_000, notes: 500, findings: 60, sounds: 1000, bytes: 60_000_000, imageBytes: 400_000 }
 export const SHARED = '*'
 
 /** A visual says what kind of thing is being taught, when the teacher did not. */
@@ -178,6 +180,37 @@ export class Room {
     const { goal, level, mode, ...person } = Object.fromEntries(Object.entries(profile).filter(([, v]) => v !== undefined)) as Profile
     const fact = { ...(goal && { goal }), ...(level && { level }), ...(mode && { mode }) }
     await this.change<Student>('student', this.owner, (s) => ({ ...s, profile: { ...s.profile, ...person }, ...((goal || level || mode) && { facts: { ...s.facts, [course]: { ...s.facts?.[course], ...fact, at: this.now() } } }) }))
+  }
+  /** Keeps how words are said. A name of two words is kept as two. Returns what could not be used. */
+  async learnSounds(given: Record<string, string>): Promise<string[]> {
+    const refused: string[] = []
+    const good = Object.entries(given).flatMap(([name, ipa]) => {
+      const words = name.trim().split(/[\s-]+/)
+      const parts = words.length > 1 ? ipa.trim().split(/[\s-]+/) : [ipa]
+      if (words.length === parts.length && words.every((w, i) => /^[\p{L}\p{M}'’]+$/u.test(w) && sound(parts[i]!))) return words.map((w, i) => [bare(w), parts[i]!] as const)
+      refused.push(name)
+      return []
+    })
+    if (good.length) await this.change<Student>('student', this.owner, (s) => {
+      const fresh = Object.fromEntries(good)
+      return { ...s, sounds: Object.fromEntries([...Object.entries(s.sounds ?? {}).filter(([w]) => !Object.hasOwn(fresh, w)), ...good].slice(-LIMIT.sounds)) }
+    })
+    return refused
+  }
+  /** Hard words nobody gave the sounds of. Each is asked about once. */
+  async newWords(texts: string[], ideas: string[]): Promise<string[]> {
+    const { sounds, asked } = await this.student()
+    const words = hardWords(texts, ideas, new Set([...Object.keys(sounds ?? {}), ...(asked ?? [])])).slice(0, 8)
+    if (words.length) await this.change<Student>('student', this.owner, (s) => ({ ...s, asked: [...(s.asked ?? []), ...words].slice(-LIMIT.sounds) }))
+    return words
+  }
+  /** The terms of a course. `names`: the main ones, to read. `words`: every word a lecture in it may use, the likeliest first. */
+  async terms(course: string): Promise<{ names: string[]; words: string[] }> {
+    const files = (await this.material(course)).files.filter((f) => f.kind !== 'recording')
+    const names = [...new Set([...(await this.ideas(course)).flatMap((i) => [i.name, ...i.also]), ...digest(files).files.flatMap((f) => f.terms.map((t) => t.term))])]
+    const count = new Map<string, number>()
+    for (const f of files) for (const p of f.pages) for (const [w] of p.text.matchAll(/\p{L}{5,}/gu)) count.set(w, (count.get(w) ?? 0) + 1)
+    return { names: names.slice(0, 60), words: [...new Set([...names.flatMap((n) => n.match(/\p{L}{5,}/gu) ?? []), ...[...count].sort((a, b) => b[1] - a[1]).map(([w]) => w)])].slice(0, 1500) }
   }
   /** What is known about them for this course. A beginner in one subject may be strong in another. */
   async about(course = ''): Promise<Profile> {

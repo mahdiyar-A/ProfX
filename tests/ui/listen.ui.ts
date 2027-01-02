@@ -3,9 +3,10 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type FrameLocator, type Page } from '@playwright/test'
 import { LESSONS } from './lessons.ts'
 
-type Setup = { langs?: string[]; late?: boolean }
+type Setup = { langs?: string[]; late?: boolean; /** With the voice that comes with ProfX. */ heart?: boolean }
 /** Says nothing by itself: the test starts, moves and ends each bit of speech. */
-function voices({ langs = ['en-US', 'en-GB'], late = false }: Setup) {
+function voices({ langs = ['en-US', 'en-GB'], late = false, heart = false }: Setup) {
+  if (!heart) delete (window as any).AudioContext
   class Said { rate = 1; lang = ''; voice?: { name: string }; onstart?: (e: object) => void; onend?: (e: object) => void; onerror?: (e: object) => void; onboundary?: (e: object) => void; constructor(public text: string) {} }
   const all = langs.map((lang, i) => ({ name: `Voice ${i + 1}`, voiceURI: `v${i}`, lang, localService: true, default: i === 0 }))
   let list = late ? [] : all
@@ -273,4 +274,54 @@ test('fits a phone', async ({ page }) => {
   await speaking(page)
   expect(await app.locator('html').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
   expect(await app.locator('.listen').evaluate((e) => e.clientHeight)).toBeLessThan(60)
+})
+
+/** What really comes out of the speaker: the loudest moment so far. */
+const loudest = (page: Page) => page.frames()[1]!.evaluate(() => (window as any).peak ?? 0) as Promise<number>
+const listenIn = (page: Page) => page.addInitScript(() => {
+  const connect = AudioNode.prototype.connect as any
+  AudioNode.prototype.connect = function (this: AudioNode, to: any) {
+    if (to !== this.context.destination) return connect.call(this, to)
+    const ear = new AnalyserNode(this.context)
+    connect.call(this, ear)
+    connect.call(ear, to)
+    const wave = new Float32Array(ear.fftSize)
+    setInterval(() => { ear.getFloatTimeDomainData(wave); for (const v of wave) (window as any).peak = Math.max((window as any).peak ?? 0, Math.abs(v)) }, 20)
+    return to
+  } as any
+})
+
+test('its own voice makes real sound, marks the words, and reads to the end', async ({ page }) => {
+  test.slow()
+  await listenIn(page)
+  const app = await open(page, 'choice', { heart: true, langs: [] })
+  await button(app, 'Listen').click()
+  await expect.poll(() => loudest(page), { timeout: 10_000 }).toBeGreaterThan(0.1)
+  await expect.poll(() => inCard(page, (v) => v.marked()), { intervals: [30] }).toEqual(['window'])
+  await button(app, 'Pause').click()
+  expect(await inCard(page, (v) => v.marked())).toEqual([])
+  await button(app, 'Keep listening').click()
+  await app.getByLabel('Speed').selectOption('2')
+  await expect(button(app, 'Listen')).toBeVisible({ timeout: 30_000 })
+  await expect(app.locator('.listen [role=status]')).toHaveCount(0)
+})
+
+test('when its own voice cannot play, the voice of the computer goes on', async ({ page }) => {
+  await page.addInitScript(() => { AudioContext.prototype.createBufferSource = () => { throw new Error('blocked') } })
+  const app = await open(page, 'choice', { heart: true })
+  await button(app, 'Listen').click()
+  await hearAll(page)
+  expect((await said(page)).slice(0, 2)).toEqual(['Your turn.', 'What happens to the window after a loss?'])
+})
+
+test('its own voice is for English only, and another one can be picked', async ({ page }) => {
+  let app = await open(page, 'french', { heart: true, langs: ['en-US', 'fr-CA'] })
+  await button(app, 'Listen').click()
+  await hearAll(page)
+  expect(await inCard(page, (v) => v.log[0]!.voice)).toBe('Voice 2')
+  app = await open(page, 'choice', { heart: true })
+  await button(app, 'Listen').click()
+  await expect(app.getByLabel('Voice', { exact: true })).toHaveValue('Heart')
+  await app.getByLabel('Voice', { exact: true }).selectOption('Voice 1')
+  await speaking(page)
 })

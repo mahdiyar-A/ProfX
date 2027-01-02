@@ -311,3 +311,31 @@ it('downloads once, goes on after a break, and never uses a file with the wrong 
   expect(readFileSync(join(kit.dir, 'tool'), 'utf8')).toBe('a program')
   expect(asked).toEqual(['/model bytes=100000-', '/tool', '/tool'])
 })
+
+it('tells the recogniser and the teacher which terms the course uses', async () => {
+  const heard: string[][] = []
+  const { ear } = pretend()
+  const { call, until } = await local({ ...ear, hear: (path, from, signal, words) => { heard.push(words); return ear.hear(path, from, signal, words) } })
+  await call('add_text', { course: 'SOCI 1043', name: 'notes', pages: [{ n: 1, text: 'Bourdieu calls it habitus. The habitus is learned early, and habitus shapes taste.' }] })
+  await call('speech_setup', { allow: true })
+  await call('add_files', { course: 'SOCI 1043', paths: [sound('Lecture 2.m4a')] })
+  await until('done')
+  expect(heard[0]).toEqual(expect.arrayContaining(['Bourdieu', 'habitus']))
+  expect((await call('read_material', { course: 'SOCI 1043', file: 'Lecture 2.m4a', pages: [1] })).text).toMatch(/Terms of this course: .*habitus/i)
+})
+
+it('learns how words are said, once for all later lessons', async () => {
+  const { call, room, client } = await local(pretend().ear)
+  const teach = (say: string, more = {}) => call('teach', { title: 'T', course: 'ENGL 150', ideas: ['The narrator'], steps: [{ kind: 'explain', say }], ...more })
+  const first = await teach('The story by Okonkwo is told by a narrator.')
+  expect(first.text).toMatch(/For reading aloud: Okonkwo\./)
+  const lesson = /lesson: (\S+)/.exec(first.text)![1]!
+  expect((await call('change_lesson', { lesson, sounds: { 'Okonkwo': 'oʊˈkɒŋkwoʊ', 'Chinua Achebe': 'ˈtʃɪnwɑː əˈtʃeɪbeɪ', Bad: 'bad-LEE' } })).text).toContain('not kept: Bad')
+  expect((await room.student()).sounds).toEqual({ Okonkwo: 'oʊˈkɒŋkwoʊ', Chinua: 'ˈtʃɪnwɑː', Achebe: 'əˈtʃeɪbeɪ' })
+  expect((await teach('Another story by Okonkwo.')).text).not.toContain('For reading aloud')
+  const said = await client.callTool({ name: 'say', arguments: { lesson, text: 'Okonkwo left.', rate: 1 } })
+  const { sound: made, marks } = JSON.parse((said.content as { text: string }[])[0]!.text)
+  expect(made.length).toBeGreaterThan(20_000)
+  expect(made.length).toBeLessThan(150_000)
+  expect(marks.map((m: number[]) => m[0])).toEqual([0, 8])
+})
