@@ -4,7 +4,7 @@
  *   npm run package -- https://host/mcp     also a plugin that uses the hosted server, for chats in the browser and on phones
  */
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { zipSync } from 'fflate'
@@ -19,6 +19,23 @@ cpSync('dist/profx.js', 'plugin/server/profx.js')
 cpSync('dist/screens', 'plugin/server/screens', { recursive: true })
 // The server is an ES module, wherever it is unpacked.
 writeFileSync('plugin/server/package.json', json({ type: 'module' }))
+
+// The bundles drop most licence texts, and the licences ask that they come along.
+const licences = Object.entries(JSON.parse(readFileSync('package-lock.json', 'utf8')).packages).filter(([path, p]) => path && !p.dev && existsSync(path)).map(([path, p]) => {
+  const texts = readdirSync(path).filter((f) => /^(licen[cs]e|notice|copying)/i.test(f)).map((f) => readFileSync(join(path, f), 'utf8').trim())
+  return `${path.split('node_modules/').at(-1)} ${p.version} (${p.license ?? 'see below'})\n\n${texts.join('\n\n')}`
+})
+writeFileSync('plugin/server/NOTICES.txt', `ProfX includes or downloads the work of others, under their own licences.
+
+Downloaded onto the student's computer, only after their yes, to turn recordings into text. Not included in ProfX:
+- Parakeet Redux, a speech model by Moondream, made from Parakeet TDT 0.6B v3 by NVIDIA and converted for sherpa-onnx. CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+- sherpa-onnx. Apache-2.0, https://github.com/k2-fsa/sherpa-onnx
+- FFmpeg, run as a program of its own. GPL-3.0, https://ffmpeg.org, built by https://github.com/eugeneware/ffmpeg-static
+
+Included:
+
+${licences.join('\n\n---\n\n')}
+`)
 
 // The bundle can fail to start even when every test passes on the source, so the packaged server has to answer once.
 const hello = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'package', version: '1' } } }
