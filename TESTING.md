@@ -100,12 +100,7 @@ Two fixes after someone tried it in the real chat. They were checked by the auto
 
 384 unit tests and 45 screen tests passed.
 
-### Known, not fixed yet
-- The day's plan can leave out a topic that was worth many marks on a past exam.
-- A tired student who wants to go on can still get an easy question on a new idea.
-- When the student asks for their work to be checked, the next step can differ from the one given with the mark. Both fit the answer.
-- Two different questions answered with the same words on the same day count as one.
-- A short second name can take the credit meant for another topic.
+The five points that were open here are fixed in 0.4.0.
 
 ### What this does not show
 One run per chat, with simulated students. It was not tried by real students or watched inside the real Claude app, and it does not show that anyone learns more.
@@ -140,3 +135,33 @@ The student says what is in front of them and ProfX picks the kind of help. Each
 
 ### Not tested yet
 - Live chats. What was checked is which help the engine picks, not how well Claude then gives it, and not whether Claude always understands the request the same way.
+
+## 0.4.0 (2 January 2027)
+
+Based on a blind test of 0.3.0 with 12 simulated students.
+
+### Found and fixed
+| Problem | Now |
+|---|---|
+| New slides changed a card further up in the chat | Each slide opens a card of its own. Older cards can be read but take no answers |
+| The chat repeated the question on the card | The teacher is told to ask it once, on the card. Tapping and typing count the same, and once |
+| A score appeared in the middle of a lesson | A lesson stays open until its idea is through. A score under three questions is not shown |
+| The first reply gave the fix away | One short question first, then the reason. The reason comes at once when they are stuck, upset or short of time |
+| A student who was lost got a new example and a new question | The same example in fewer words, and no question |
+| Close to a test, one mistake took all the time | Every topic gets a question before any gets its third |
+| The model answer was shown while asking for a rewrite | It waits behind a button |
+| A question used a word nobody had explained | The teacher is told which word, when it is a topic on the map |
+| What did not work yesterday was tried again today | It starts another way |
+| The day's plan could leave out the topic worth most | It is on its way from the first day |
+| A short second name shared by two topics made them one | They stay two |
+
+### Also new
+- A quiz waits for a start button, opens large and puts its result in the chat.
+- Lessons, notes and cheat sheets can be downloaded as a page that prints cleanly. Graphs are named on it, not drawn.
+- One quick look back at an earlier topic in the same sitting, when there is time.
+
+466 unit tests and 58 screen tests passed on GitHub's machine (2 more only take pictures). The packaged plugin did not start at first. The start check caught it, and it is fixed.
+
+### Not tested yet
+- Whether the teacher follows the new instructions in real chats: one question first, no repeats, no broken shortcuts.
+- Whether people learn more with it.
