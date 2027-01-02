@@ -73,6 +73,17 @@ main { display: flex; flex-direction: column; gap: 16px; max-width: 1040px; marg
 .rescue { border-inline-start: 3px solid var(--hair); padding-inline-start: 16px; }
 .back-to { font-weight: 600; }
 
+/* listening: one button beside the first words, a row of its own while it reads */
+.step, .sheet { position: relative; }
+.listen { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.listen.none { display: none; }
+.listen:not(.open) { position: absolute; inset-block-start: -8px; inset-inline-end: 0; }
+.listen:not(.open, .none) + * { padding-inline-end: 48px; }
+.icon { display: grid; place-items: center; width: 44px; padding: 0; color: var(--ink-2); }
+.icon:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.listen select { font: inherit; font-size: 14px; color: inherit; min-height: 44px; max-width: 160px; padding: 8px; border: 1px solid var(--hair); border-radius: 8px; background: var(--paper); }
+::highlight(listening) { background-color: var(--mine-tint); color: var(--ink); text-decoration: underline 2px var(--mine); }
+
 /* progress */
 .progress { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--hair); padding-top: 4px; }
 .progress ol { display: flex; flex-wrap: wrap; }
@@ -325,7 +336,7 @@ blockquote { border-inline-start: 3px solid var(--truth); padding-inline-start: 
 @container (min-width: 900px) {
   .step.wide { display: grid; grid-template-columns: 1fr 340px; column-gap: 32px; align-items: start; }
   .step.wide > .visual { grid-column: 1; grid-row: span 6; }
-  .step.wide > :is(.say, h2, .speaker) { grid-column: 1 / -1; }
+  .step.wide > :is(.say, h2, .speaker, .listen) { grid-column: 1 / -1; }
   .step.wide > :is(.question, .rescue, .sources, .foot, .worked) { grid-column: 2; }
 }
 @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }

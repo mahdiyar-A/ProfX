@@ -31,4 +31,6 @@ bridge.onsizechange = (p: any) => { if (p.height) frame.style.height = `${p.heig
 // Some chats pass on only the text. `drop` tests that.
 bridge.oninitialized = () => { if (ask.get('silent') === null) void bridge.sendToolResult(ask.get('drop') === null ? result : { content: result.content }) }
 await bridge.connect(new PostMessageTransport(frame.contentWindow!, frame.contentWindow!))
+// Some chats give a card a place to keep things.
+if (ask.get('same') !== null) frame.sandbox.add('allow-same-origin')
 frame.srcdoc = html.replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="${CSP}">`)
