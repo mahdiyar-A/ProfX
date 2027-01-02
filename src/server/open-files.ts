@@ -1,4 +1,7 @@
 /** Opens files and folders the student named on their own computer. Never used by the hosted server. */
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
 import { readdir, readFile as readBytes, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -11,7 +14,9 @@ import { readFile, type PdfLib } from '../shared/read-file.ts'
 // The packaged server is one file, so pdf.js cannot look for its worker next to it.
 ;(globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = pdfWorker
 
-export const COURSE_FILES = new Set(['.pdf', '.pptx', '.docx', '.md', '.markdown', '.txt', '.csv', '.ipynb', '.html', '.py', '.java', '.c', '.h', '.cpp', '.js', '.ts', '.sql', '.r', '.hs', '.s', '.asm', '.tex'])
+/** Turned into text in the background, so they are only named here and never loaded whole. */
+export const RECORDINGS = ['.mp3', '.m4a', '.wav', '.aac', '.ogg', '.opus', '.flac', '.mp4', '.webm']
+export const COURSE_FILES = new Set([...RECORDINGS, '.vtt', '.srt', '.pdf', '.pptx', '.docx', '.md', '.markdown', '.txt', '.csv', '.ipynb', '.html', '.py', '.java', '.c', '.h', '.cpp', '.js', '.ts', '.sql', '.r', '.hs', '.s', '.asm', '.tex'])
 const MAX_FILES = 60
 /** Slide decks full of video are huge, but only their words are opened. */
 const MOST_BYTES = 1_000_000_000
@@ -49,12 +54,20 @@ export async function openPaths(paths: string[]): Promise<{ files: ReadFile[]; n
     else await collect(real, found).catch(() => notes.push(`"${path}" could not be read.`))
   }
   const list = [...new Set(found)]
-  if (!list.length && !notes.length) notes.push('There were no course files there (PDF, PowerPoint, Word, Markdown, text, notebooks or code).')
+  if (!list.length && !notes.length) notes.push('There were no course files there (PDF, PowerPoint, Word, Markdown, text, notebooks, code, recordings or transcripts).')
   if (list.length > MAX_FILES) notes.push(`Only the first ${MAX_FILES} files were read. Add a smaller folder for the rest.`)
   const files: ReadFile[] = []
   const from: string[] = []
   // One locked file, or one that is only in the cloud, must not stop the others.
   for (const path of list.slice(0, MAX_FILES)) try {
+    if (RECORDINGS.includes(extname(path).toLowerCase())) {
+      // The sound itself is its name in ProfX, so the same recording is written once wherever it lies.
+      const hash = createHash('sha256')
+      await pipeline(createReadStream(path), hash)
+      files.push({ name: basename(path), kind: 'recording', pages: [], warnings: [], id: hash.digest('hex').slice(0, 24), recording: { path, upTo: 0, state: 'waiting' } })
+      from.push(path)
+      continue
+    }
     const { size } = await stat(path)
     files.push(size > MOST_BYTES ? { name: basename(path), kind: 'other', pages: [], warnings: ['too_large'] } : await readFile(basename(path), new Uint8Array(await readBytes(path)), pdf as unknown as PdfLib, MOST_BYTES))
     from.push(path)

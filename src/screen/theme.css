@@ -294,6 +294,7 @@ blockquote { border-inline-start: 3px solid var(--truth); padding-inline-start: 
 .file-list { display: grid; }
 .file-list li { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; padding: 8px 0; border-top: 1px solid var(--hair); }
 .file-name { overflow-wrap: anywhere; }
+.file-list progress { grid-column: 1 / -1; width: 100%; accent-color: var(--mine); }
 .file-state { font-size: 14px; color: var(--ink-3); text-align: end; }
 .file-list .problem .file-state { grid-column: 1 / -1; text-align: start; color: var(--truth); }
 

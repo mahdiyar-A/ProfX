@@ -3,7 +3,7 @@ import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import * as pdf from 'pdfjs-dist/legacy/build/pdf.mjs'
 import * as pdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs'
-import type { ReadFile, Warning } from '../shared/material.ts'
+import { clock, type ReadFile, type Warning } from '../shared/material.ts'
 import { LIMITS, readFile, type PdfLib } from '../shared/read-file.ts'
 import { call, connect, insist, read, say } from './host.ts'
 import './theme.css'
@@ -13,13 +13,15 @@ import './theme.css'
 
 type Row = { key: string; name: string; state: 'waiting' | 'reading' | 'saved' | 'problem'; text: string }
 type Saved = { file: string; name: string; pages: number; note?: string }
-const TYPES = '.pdf,.pptx,.docx,.md,.txt,.csv,.ipynb,.html,.py,.java,.c,.h,.cpp,.js,.ts,.sql,.r,.hs,.s,.asm,.tex'
+const TYPES = '.pdf,.pptx,.docx,.md,.txt,.csv,.ipynb,.vtt,.srt,.html,.py,.java,.c,.h,.cpp,.js,.ts,.sql,.r,.hs,.s,.asm,.tex'
 const PROBLEM: Partial<Record<Warning, string>> = {
   no_text: 'This is a picture of text. Attach it to the chat and your teacher reads it there.',
   empty: 'This file is empty.',
   unreadable: 'This file is locked, damaged or of a type that cannot be read.',
   too_large: 'This file is too large.',
+  no_speech: 'No words were found in this transcript.',
 }
+const SOUND = /\.(mp3|m4a|wav|aac|ogg|opus|flac|mp4|webm)$/i
 const MOST = 40
 const PICTURES = { pages: 60, bytes: 5_000_000, width: 900 }
 
@@ -73,6 +75,7 @@ function Files({ upload, course, needsCode }: { upload: string; course: string; 
     setRows((all) => [...all, ...jobs.map((j) => ({ key: j.key, name: j.file.name, state: 'waiting' as const, text: 'Waiting' }))])
     const pictures: (() => Promise<void>)[] = []
     for (const { file, key } of jobs) {
+      if (SOUND.test(file.name)) { update(key, { state: 'problem', text: 'Add the transcript of this recording (.txt, .vtt or .srt), or tell your teacher where the file is on your computer.' }); continue }
       update(key, { state: 'reading', text: 'Reading' })
       try {
         const bytes = file.size > LIMITS.bytes ? new Uint8Array() : new Uint8Array(await file.arrayBuffer())
@@ -113,7 +116,7 @@ function Files({ upload, course, needsCode }: { upload: string; course: string; 
       <h1>{course === 'General' ? 'Add your material' : `Add material to ${course}`}</h1>
       <div className={over ? 'drop over' : 'drop'}>
         <button className="main" disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Reading…' : rows.length ? 'Add more files' : 'Choose files'}</button>
-        <p className="quiet-text">PDF, PowerPoint, Word, notes or code. Files are read here. Their words and small page pictures are saved, the files are not.</p>
+        <p className="quiet-text">PDF, PowerPoint, Word, notes, code or a lecture transcript. Files are read here. Their words and small page pictures are saved, the files are not.</p>
         <input ref={input} type="file" multiple accept={TYPES} hidden onChange={(e) => { void take([...(e.target.files ?? [])]); e.target.value = '' }} />
       </div>
       {rows.length > 0 && <ul className="file-list" aria-live="polite">{rows.map((r) => <li key={r.key} className={r.state}><span className="file-name">{r.name}</span><span className="file-state">{r.text}</span></li>)}</ul>}
@@ -128,19 +131,54 @@ function Files({ upload, course, needsCode }: { upload: string; course: string; 
   )
 }
 
+type Spoken = { id: string; name: string; upTo: number; seconds?: number; state: string }
+/** How far each recording is, and a way to stop it. */
+function Recordings() {
+  const [now, setNow] = useState<{ loading: number | null; list: Spoken[] }>()
+  useEffect(() => {
+    let live = true
+    const look = async () => {
+      const s = await call<{ loading: number | null; list: Spoken[] }>('recording_status', {}).catch(() => undefined)
+      if (!live) return
+      if (s) setNow(s)
+      if (!s || s.list.some((r) => r.state === 'waiting')) setTimeout(look, 4000)
+    }
+    void look()
+    return () => { live = false }
+  }, [])
+  const stop = async (id: string) => { await call('stop_recording', { id }).catch(() => undefined); setNow((s) => s && { ...s, list: s.list.map((r) => (r.id === id ? { ...r, state: 'stopped' } : r)) }) }
+  const words = (r: Spoken) => r.state === 'stopped' ? `Stopped at ${clock(r.upTo)}` : r.state === 'failed' ? 'Could not be finished. Your teacher can tell you why.' : now?.loading != null ? `Waiting for the download: ${now.loading}%` : r.seconds ? `${clock(r.upTo)} of ${clock(r.seconds)}` : 'Waiting'
+  return (
+    <main className="files">
+      <h1>Your recordings</h1>
+      {now && !now.list.length && <p>Everything is written. Continue in the chat.</p>}
+      <ul className="file-list">{now?.list.map((r) => (
+        <li key={r.id}>
+          <span className="file-name">{r.name}</span>
+          <span className="file-state">{words(r)}{r.state === 'waiting' && <> <button className="quiet" aria-label={`Stop ${r.name}`} onClick={() => stop(r.id)}>Stop</button></>}</span>
+          {r.state === 'waiting' && !!r.seconds && <progress value={r.upTo} max={r.seconds} aria-label={`How much of ${r.name} is written`} />}
+        </li>
+      ))}</ul>
+      <p className="quiet-text">This happens on your computer. What is ready can be used already, so continue in the chat.</p>
+    </main>
+  )
+}
+
 function Screen() {
+  const [recordings, setRecordings] = useState(false)
   const [open, setOpen] = useState<{ upload: string; course: string; needsCode: boolean }>()
   const [text, setText] = useState('One moment.')
   useEffect(() => {
     connect((r) => {
       const upload = read(r, 'upload')
       if (upload) setOpen({ upload, course: read(r, 'course') ?? 'General', needsCode: read(r, 'code') === 'needed' })
+      else if (read(r, 'recordings')) setRecordings(true)
       else setText('Your files are being read. Continue in the chat.')
     }).catch(() => setText('This screen could not connect to the chat. Attach your files to the chat instead.'))
     const t = setTimeout(() => setText('The file picker did not open. Attach your files to the chat instead.'), 45_000)
     return () => clearTimeout(t)
   }, [])
-  return open ? <Files {...open} /> : <main className="message"><p>{text}</p></main>
+  return recordings ? <Recordings /> : open ? <Files {...open} /> : <main className="message"><p>{text}</p></main>
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><Screen /></StrictMode>)

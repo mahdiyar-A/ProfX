@@ -10,6 +10,9 @@ import { openStore } from './store.ts'
 import { buildServer } from './tools.ts'
 import { courseFolders } from './folder.ts'
 import { openPaths } from './open-files.ts'
+import { hear } from './hear.ts'
+import { recordings, speechEar } from './recordings.ts'
+import { partsFor, speechKit } from './speech-kit.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const screen = (name: string) => {
@@ -35,6 +38,11 @@ if (process.argv.includes('--hello')) {
       await store.close()
     }
   } catch { /* `resume` still works */ }
+} else if (process.argv[2] === '--hear') {
+  // A second process that only writes one recording. It ends when the ProfX that started it is gone.
+  process.stdin.resume().on('error', () => process.exit()).on('close', () => process.exit())
+  await hear(process.argv[3]!, process.argv[4]!, Number(process.argv[5]), (h) => { process.stdout.write(`${JSON.stringify(h)}\n`) })
+  process.stdin.destroy()
 } else if (process.argv.includes('--stdio')) {
   // Standard output carries the protocol, so nothing else may be printed there.
   console.log = console.error
@@ -46,7 +54,13 @@ if (process.argv.includes('--hello')) {
   await Room.start(store, code)
   const folders = courseFolders(home)
   const pages = screens()
-  serveStdio(() => buildServer({ store, screens: pages, local: { code, open: openPaths, folders } }))
+  const parts = partsFor()
+  const kit = parts && speechKit(home, parts)
+  const spoken = recordings({ home, store, code, kit, ear: speechEar(kit?.dir ?? '') })
+  serveStdio(() => buildServer({ store, screens: pages, local: { code, open: openPaths, folders, recordings: spoken } }))
+  // What was not finished last time goes on.
+  spoken.wake()
+  process.stdin.on('end', spoken.close)
 } else {
   const store = await openStore(process.env.DATABASE_URL, db())
   const port = Number(process.env.PORT ?? 3000)

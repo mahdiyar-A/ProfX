@@ -1,14 +1,15 @@
 /** Everything ProfX can do for one student, on top of the store. The tools are a thin layer over this. */
 import { createHash, randomBytes } from 'node:crypto'
 import { checkSteps, Lesson, type Purpose, type Source, type Step } from '../shared/lesson.ts'
-import type { Page, ReadFile } from '../shared/material.ts'
+import { place, spokenPages, type Line, type Page, type ReadFile, type Recording, type Warning } from '../shared/material.ts'
+import { instructionsInside } from '../shared/read-file.ts'
 import { guessable, score, typed, type Mark } from '../shared/score.ts'
 import { decide, INTENTS, minutesLeft, nextIdea, planPath, rescue, waiting, type Intent, type Mode, type Move, type MoveKind, type Situation } from './brain.ts'
 import { HELP, type Help } from './help.ts'
 import { plain } from '../shared/words.ts'
 import { digest, fold, guessRole, type Digest } from './digest.ts'
 import { daysTo, examLines, forSheet, isAbout, planToday, strength, withFindings, type Finding, type FindingInput, type Findings } from './findings.ts'
-import { checkQuote, IdeaInput, keyOf, mergeIdeas, type Idea } from './ideas.ts'
+import { checkQuote, IdeaInput, keyOf, mergeIdeas, timeOf, type Idea } from './ideas.ts'
 import { Conflict, type Doc, type Kind, type Store } from './store.ts'
 import { alone, bestWay, calibration, falseConfidence, patterns, stateOf, studyHabits, type Attempt, type IdeaState } from './student.ts'
 import { repair } from './guide.ts'
@@ -297,7 +298,7 @@ export class Room {
     const all = before.filter((f) => f !== old)
     const body = JSON.stringify(file.pages)
     // Two scans without text look the same from here, so then the name tells them apart.
-    const id = createHash('sha256').update(file.pages.some((p) => p.text.trim()) ? body : `${file.name}:${body}`).digest('hex').slice(0, 24)
+    const id = file.id ?? createHash('sha256').update(file.pages.some((p) => p.text.trim()) ? body : `${file.name}:${body}`).digest('hex').slice(0, 24)
     const same = all.find((f) => f.id === id)
     // Saved before the course was known. Now it is.
     if (same?.course === 'General' && course !== 'General') {
@@ -311,7 +312,7 @@ export class Room {
     // Two different files can share a name, and quotes point at files by name.
     let name = old?.name ?? file.name
     for (let n = 2; all.some((f) => f.name === name); n++) name = file.name.replace(/(\.[^.]+)?$/, ` (${n})$1`)
-    const saved: SavedFile = { id, name, kind: file.kind, warnings: file.warnings, course, relayed, pageCount: file.pages.length, images: 0, at: this.now() }
+    const saved: SavedFile = { id, name, kind: file.kind, warnings: file.warnings, course, relayed, pageCount: file.pages.length, images: 0, at: this.now(), ...(file.recording && { recording: file.recording }) }
     await this.store.put(this.owner, 'pages', id, file.pages, 'any')
     await this.store.put(this.owner, 'file', id, saved, 'any')
     if (old && old.id !== id) {
@@ -320,6 +321,22 @@ export class Room {
       for (let n = 1; n <= old.pageCount; n++) await this.store.remove(this.owner, 'image', `${old.id}/${n}`)
     }
     return { file: saved }
+  }
+
+  /** Changes what is known about a recording. Returns it as it is now, or nothing when they deleted it. */
+  async setRecording(id: string, edit: (r: Recording) => Partial<Recording>): Promise<SavedFile | undefined> {
+    if (!(await this.store.get(this.owner, 'file', id))) return undefined
+    return this.change<SavedFile>('file', id, (f) => (f.recording ? { ...f, recording: { ...f.recording, ...edit(f.recording) } } : f))
+  }
+  /** Adds what was just written of a recording. The words go in first, so a stop in between only repeats this piece. */
+  async addSpeech(id: string, upTo: number, lines: Line[], end = false): Promise<SavedFile | undefined> {
+    const saved = (await this.store.get<SavedFile>(this.owner, 'file', id))?.value
+    if (!saved?.recording) return undefined
+    const from = saved.recording.upTo
+    const pages = spokenPages([...(await this.pages(saved)).flatMap((p) => p.lines).filter((l) => (l.at ?? 0) < from), ...lines])
+    if (lines.length) await this.store.put(this.owner, 'pages', id, pages, 'any')
+    const warnings: Warning[] = end && !pages.length ? ['no_speech'] : instructionsInside(pages) ? ['instructions_inside'] : []
+    return this.change<SavedFile>('file', id, (f) => ({ ...f, warnings, pageCount: pages.length, recording: { ...f.recording!, upTo, ...(end && { state: 'done' as const }) } }))
   }
 
   async savePageImage(file: string, page: number, image: string): Promise<void> {
@@ -351,7 +368,7 @@ export class Room {
   }
 
   /** Pages holding all the words, best first, with the words around the first hit. */
-  async search(query: string, course?: string, limit = 8): Promise<{ file: string; page: number; text: string }[]> {
+  async search(query: string, course?: string, limit = 8): Promise<{ file: string; page: number; at?: number; text: string }[]> {
     const terms = keyOf(query).split('-').filter((t) => t.length > 1)
     if (!terms.length) return []
     const { files } = await this.material(course)
@@ -362,9 +379,9 @@ export class Room {
         const found = on.filter((w) => w.length)
         const count = found.reduce((sum, w) => sum + Math.min(5, w.length), 0)
         return { file: f.name, page: p.n, score: found.length * 10 + count, from: Math.min(...found.map((w) => w[0]!.at)) }
-      }).filter((h) => h.score > 0 && h.score >= terms.length * 5).map((h) => ({ ...h, text: f.pages.find((p) => p.n === h.page)!.text.slice(Math.max(0, h.from - 120), h.from + 280).replace(/\s+/g, ' ').trim() })),
+      }).filter((h) => h.score > 0 && h.score >= terms.length * 5).map((h) => ({ ...h, ...timeOf(f.pages.find((p) => p.n === h.page)!, h.from), text: f.pages.find((p) => p.n === h.page)!.text.slice(Math.max(0, h.from - 120), h.from + 280).replace(/\s+/g, ' ').trim() })),
     )
-    return hits.sort((a, b) => b.score - a.score || a.page - b.page).slice(0, limit).map(({ file, page, text }) => ({ file, page, text }))
+    return hits.sort((a, b) => b.score - a.score || a.page - b.page).slice(0, limit).map(({ file, page, at, text }) => ({ file, page, text, ...(at !== undefined && { at }) }))
   }
 
   // -------------------------------------------------------------- ideas
@@ -423,7 +440,7 @@ export class Room {
           continue
         }
         saved.says = found.source.text
-        saved.where = `${file.name}, page ${found.source.page}`
+        saved.where = `${file.name}, ${place(found.source)}`
       }
       if (f.idea && !ideas.some((i) => isAbout(i, f.idea!))) notes.push(`"${f.idea}" is not on the map of this course yet. It counts once you add it with save_ideas.`)
       const id = createHash('sha256').update(JSON.stringify([keyOf(f.idea ?? ''), plain(saved.says), plain(saved.where)])).digest('hex').slice(0, 24)
