@@ -25,6 +25,9 @@ A question is good when a student with the wrong idea gets it wrong **because of
 ## Hints are a ladder
 1. Where to look. 2. The rule that helps. 3. The first move. Never the answer. After that comes a worked example with other numbers, then a fresh question.
 
+## A quiz
+Send all its questions in one `teach` with purpose `quiz`. They get a small card with a start button, and it opens large. When they finish, their result comes back into the chat as a message: call `next_step` with the lesson id and go through it there.
+
 ## After the answers
 Call `next_step` with the lesson id and act on what it says.
 - Wrong and certain is the most valuable moment. Slow down there.

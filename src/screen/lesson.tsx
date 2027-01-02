@@ -3,13 +3,13 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Lesson, Source, Step } from '../shared/lesson.ts'
 import type { Result } from '../shared/score.ts'
-import { call, connect, insist, read, say, tell } from './host.ts'
+import { call, canDownload, connect, download, fullscreen, insist, read, say, tell } from './host.ts'
 import { QuestionView, type Known, type Try } from './question.tsx'
 import { Language, Text } from './text.tsx'
 import { VisualView } from './visuals/index.tsx'
 import './theme.css'
 
-type Open = Lesson & { ideas: { id: string; name: string }[]; cue?: { id: string; step?: string; frame?: number; set?: Record<string, number>; say?: string }; waiting: { question: string; answer?: string }[]; place?: string; hinted?: Record<string, number>; handedIn?: boolean }
+type Open = Lesson & { cards?: { id: string; from: string }[]; ideas: { id: string; name: string }[]; cue?: { id: string; step?: string; frame?: number; set?: Record<string, number>; say?: string }; waiting: { question: string; answer?: string }[]; place?: string; hinted?: Record<string, number>; handedIn?: boolean }
 /** One of their lessons. The id is only there on their own computer. */
 type Line = { id?: string; title: string; course: string; state: 'open' | 'teacher' | 'done'; answered: number; of: number; kept: boolean; sheet: boolean; read: boolean }
 type Fetched = { shelf?: Line[]; rev: number; lesson?: Open; done?: { question: string; result: Result; helped: boolean; answer?: string; confidence?: 1 | 2 | 3 }[] }
@@ -19,10 +19,25 @@ type Trace = { from: string; to: string; level: 'new' | 'learning' | 'practised'
 /** Hebrew, Arabic, Persian and Urdu lessons are laid out from the right. */
 const direction = (l: Lesson) => (/[\u0590-\u08ff]/.test(l.title + (l.steps[0]?.say ?? '')) ? 'rtl' : 'ltr')
 
+const TESTS: Lesson['purpose'][] = ['quiz', 'exam']
+
+/** What this card shows. Each slide has a card of its own, and only the newest one takes answers. A card that cannot tell shows everything and stays open: the server counts an answer once. */
+function onCard(l: Open, card: string | undefined): { old: boolean; steps: Step[] } {
+  const cards = l.cards ?? []
+  if (!card || !cards.length) return { old: false, steps: l.steps }
+  const mine = cards.findIndex((c) => c.id === card)
+  const old = mine !== cards.length - 1
+  // When the lesson is closed, its last card shows how all of it went.
+  if (mine < 0 || (!old && l.complete)) return { old, steps: l.steps }
+  const place = (from: string) => l.steps.findIndex((s) => s.id === from)
+  const start = Math.max(0, place(cards[mine]!.from))
+  return { old, steps: l.steps.slice(start, cards.slice(mine + 1).map((c) => place(c.from)).find((p) => p > start)) }
+}
+
 const questionsOf = (s: Step) => [s.question, s.rescue?.question].filter((q) => q !== undefined)
 
 /** Asks for the lesson now, soon again while something is expected, and rarely after that. Stops when nobody is looking. */
-function useLesson(id: string | undefined) {
+function useLesson(id: string | undefined, card: string | undefined) {
   const [lesson, setLesson] = useState<Open>()
   const [known, setKnown] = useState<Record<string, Known>>({})
   const [shelf, setShelf] = useState<Line[]>()
@@ -37,6 +52,7 @@ function useLesson(id: string | undefined) {
     let timer = 0
     let stopped = false
     let pending = true
+    let over = false
     const touch = () => { lastTouch.current = Date.now() }
     const look = async () => {
       try {
@@ -45,7 +61,9 @@ function useLesson(id: string | undefined) {
         setProblem(undefined)
         rev.current = r.rev
         if (r.lesson) {
-          pending = !r.lesson.complete || r.lesson.waiting.length > 0
+          pending = (!r.lesson.complete && TESTS.includes(r.lesson.purpose)) || r.lesson.waiting.length > 0
+          // Nothing changes on an older card any more.
+          over = onCard(r.lesson, card).old
           setLesson(r.lesson)
           setShelf(r.shelf)
           setKnown((old) => merge(old, r.lesson!, r.done ?? []))
@@ -53,7 +71,7 @@ function useLesson(id: string | undefined) {
       } catch (error) {
         if (!stopped && rev.current === undefined) setProblem(error instanceof Error ? error.message : 'The lesson could not be opened.')
       }
-      if (!stopped) timer = window.setTimeout(next, pending || Date.now() < busyUntil.current ? 2000 : 10_000)
+      if (!stopped && !over) timer = window.setTimeout(next, pending || Date.now() < busyUntil.current ? 2000 : 10_000)
     }
     const next = () => { if (document.hidden || Date.now() - lastTouch.current > 600_000) timer = window.setTimeout(next, 5000); else void look() }
     void look()
@@ -61,7 +79,7 @@ function useLesson(id: string | undefined) {
     // Leaving this screen usually means typing in the chat, and the teacher may answer by changing the lesson.
     window.addEventListener('blur', expectNews)
     return () => { stopped = true; window.removeEventListener('blur', expectNews); clearTimeout(timer); for (const e of ['pointerdown', 'keydown'] as const) window.removeEventListener(e, touch) }
-  }, [id, expectNews])
+  }, [id, card, expectNews])
   return { lesson, shelf, known, setKnown, problem, expectNews }
 }
 
@@ -83,13 +101,13 @@ function merge(old: Record<string, Known>, lesson: Open, done: NonNullable<Fetch
 const parsed = (s = '') => { try { return JSON.parse(s) as unknown } catch { return undefined } }
 
 /** A lesson opened from the list replaces it, and Back returns to a fresh list. */
-function App({ id, big }: { id: string | undefined; big: boolean }) {
+function App({ id, card, big }: { id: string | undefined; card: string | undefined; big: boolean }) {
   const [inside, setInside] = useState<string>()
   const back = useRef<HTMLButtonElement>(null)
   useEffect(() => { if (inside) back.current?.focus() }, [inside])
   return <>
     {inside && <button ref={back} className="quiet" onClick={() => setInside(undefined)}>Back to my lessons</button>}
-    <Board key={inside ?? id} id={inside ?? id} big={big} onOpen={setInside} />
+    <Board key={inside ?? id} id={inside ?? id} card={inside ? undefined : card} big={big} onOpen={setInside} />
   </>
 }
 
@@ -116,14 +134,14 @@ function Shelf({ lines, onOpen }: { lines: Line[]; onOpen: (id: string) => void 
   )
 }
 
-function Board({ id, big, onOpen }: { id: string | undefined; big: boolean; onOpen: (id: string) => void }) {
-  const { lesson, shelf, known, setKnown, problem, expectNews } = useLesson(id)
+function Board({ id, card, big, onOpen }: { id: string | undefined; card: string | undefined; big: boolean; onOpen: (id: string) => void }) {
+  const { lesson, shelf, known, setKnown, problem, expectNews } = useLesson(id, card)
   if (problem) return <Message text={`${problem} Ask your teacher in the chat to show the lesson again.`} />
   if (!lesson) return <Message text="Your lesson is on its way." wait />
   if (shelf) return <Shelf lines={shelf} onOpen={onOpen} />
   if (lesson.purpose === 'sheet' || (lesson.steps.length > 1 && lesson.steps.every((s) => s.kind === 'recap'))) return <Sheet lesson={lesson} big={big} />
   const code = /^[a-z]{2,3}(-[a-z0-9]+)*$/i.exec(lesson.language ?? '')?.[0]
-  return <Language value={code}><Walk key={lesson.id} lesson={lesson} known={known} setKnown={setKnown} expectNews={expectNews} big={big} /></Language>
+  return <Language value={code}><Walk key={lesson.id} lesson={lesson} card={card} known={known} setKnown={setKnown} expectNews={expectNews} big={big} /></Language>
 }
 
 function Message({ text, wait = false }: { text: string; wait?: boolean }) {
@@ -144,14 +162,31 @@ function Sheet({ lesson, big }: { lesson: Open; big: boolean }) {
           <Sources list={s.sources} lesson={lesson.id} />
         </section>
       ))}
+      <div className="foot"><span /><Download lesson={lesson} /></div>
     </main>
   )
 }
 
-function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; known: Record<string, Known>; setKnown: React.Dispatch<React.SetStateAction<Record<string, Known>>>; expectNews: () => void; big: boolean }) {
-  const steps = lesson.steps
+/** The same page to keep: it prints cleanly, also to a PDF. Only where the chat can save a file. */
+function Download({ lesson }: { lesson: Open }) {
+  const [told, setTold] = useState<string>()
+  if (!canDownload()) return null
+  const get = async () => {
+    const page = await call<{ name: string; html: string }>('get_print', { lesson: lesson.id }).catch(() => undefined)
+    setTold(page && (await download(page.name, page.html)) ? 'Saved. Open it and print it, or print it to a PDF.' : 'That could not be saved. Ask for it in the chat.')
+  }
+  return told ? <p className="quiet-text" role="status">{told}</p> : <button className="soft" onClick={get}>Download</button>
+}
+
+function Walk({ lesson, card, known, setKnown, expectNews, big }: { lesson: Open; card: string | undefined; known: Record<string, Known>; setKnown: React.Dispatch<React.SetStateAction<Record<string, Known>>>; expectNews: () => void; big: boolean }) {
+  const { old, steps } = onCard(lesson, card)
+  const test = TESTS.includes(lesson.purpose)
+  // More slides come, each on a card of its own, so this one ends with its last step and not with a result.
+  const goesOn = !lesson.complete && !test && lesson.purpose !== 'read'
+  const [begun, setBegun] = useState(false)
+  const [played, setPlayed] = useState(false)
   // Coming back opens the first question that is still open.
-  const [here, setHere] = useState(() => { if (lesson.purpose === 'read') return steps.find((s) => s.id === lesson.place)?.id ?? steps[0]?.id; const last = steps.findLastIndex((s) => !!s.question && !!known[s.question.id!]); const open = steps.findIndex((s) => !!s.question && !known[s.question.id!]); return last < 0 ? steps[0]?.id : steps[open >= 0 && open < last ? open : last + 1]?.id })
+  const [here, setHere] = useState(() => { if (lesson.purpose === 'read') return steps.find((s) => s.id === lesson.place)?.id ?? steps[0]?.id; const last = steps.findLastIndex((s) => !!s.question && !!known[s.question.id!]); const open = steps.findIndex((s) => !!s.question && !known[s.question.id!]); return last < 0 ? steps[0]?.id : steps[open >= 0 && open < last ? open : last + 1]?.id ?? (old || goesOn ? steps.at(-1)?.id : undefined) })
   // Kept by id, so a step the teacher adds earlier does not push the student off the one they are on.
   const found = steps.findIndex((s) => s.id === here)
   const at = found < 0 ? steps.length : found
@@ -176,6 +211,7 @@ function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; know
     setKnown((k) => ({ ...k, [t.question]: { result: t.result, helped: t.helped || t.hints > 0, over, given: t.response, ...(t.confidence && { confidence: t.confidence }), ...(own && { waiting: true }) } }))
     const { result, ...sent } = t
     setUnsaved((n) => n + 1)
+    setPlayed(true)
     insist(() => call<Answered>('answer', { lesson: lesson.id, ...sent })).then((r) => { setUnsaved((n) => n - 1); if (r.trace) setTraces((all) => ({ ...all, [t.question]: r.trace! })) }, () => undefined)
     if (own) {
       void say(`I answered "${lesson.title}" in my own words: ${String(t.response)}\n\n(ProfX lesson ${lesson.id}, question ${t.question})`).then((ok) => { if (!ok) setKnown((k) => ({ ...k, [t.question]: { ...k[t.question]!, unsent: true } })) })
@@ -184,20 +220,35 @@ function Walk({ lesson, known, setKnown, expectNews, big }: { lesson: Open; know
   }
 
   const step = steps[at]
+  const open = steps.filter((s) => s.question && !known[s.question.id!]).length
+  if (test && !old && !begun && open > 0 && !lesson.handedIn) return <Start lesson={lesson} open={open} onStart={() => { setBegun(true); void fullscreen(true) }} />
   const single = steps.length === 1 && !steps[0]!.question && lesson.purpose !== 'read'
   return (
     <main className={`lesson ${lesson.purpose}`} dir={direction(lesson)}>
       <div ref={top} tabIndex={-1} className="top">
-        {at === 0 && !single && <header><Text as="h1">{lesson.title}</Text>{lesson.why && <Text className="why">{lesson.why}</Text>}</header>}
+        {at === 0 && !single && steps[0] === lesson.steps[0] && <header><Text as="h1">{lesson.title}</Text>{lesson.why && <Text className="why">{lesson.why}</Text>}</header>}
         <div role="status">{cue?.say && (!cue.step || cue.step === step?.id) && <Text className="cue">{cue.say}</Text>}</div>
       </div>
       {step
-        ? <StepView key={JSON.stringify(step)} step={step} lesson={lesson} known={known} trace={step.question && traces[step.question.id!]} big={big} cue={cue && (!cue.step || cue.step === step.id) ? cue : undefined} onTry={(t) => save(t, step)}
+        ? <StepView key={JSON.stringify(step)} step={step} lesson={lesson} known={known} closed={old} trace={step.question && traces[step.question.id!]} big={big} cue={cue && (!cue.step || cue.step === step.id) ? cue : undefined} onTry={(t) => save(t, step)}
             onOver={(q) => setKnown((k) => ({ ...k, [q]: { result: k[q]?.result ?? 'wrong', helped: true, ...k[q], over: true } }))} expectNews={expectNews}
-            onContinue={single ? undefined : () => { setSeen((s) => new Set(s).add(step.id!)); go(at + 1) }} />
-        : lesson.complete ? <End lesson={lesson} known={known} expectNews={expectNews} onGo={go} /> : <Message text="The next part is on its way." wait />}
+            onNext={!old && goesOn && at === steps.length - 1} onContinue={single || ((old || goesOn) && at === steps.length - 1) ? undefined : () => { setSeen((s) => new Set(s).add(step.id!)); go(at + 1) }} />
+        : lesson.complete ? <End lesson={lesson} known={known} expectNews={expectNews} onGo={go} big={big} send={test && played && !unsaved} /> : <Message text="The next part is on its way." wait />}
       {steps.length > 1 && <Progress steps={steps} at={at} known={known} seen={seen} exam={lesson.purpose === 'exam'} onGo={go} />}
+      {old && <p className="quiet-text">This is an earlier card. You can read it here. Answers go on the newest card below.</p>}
       {unsaved > 0 && <Unsaved count={unsaved} />}
+    </main>
+  )
+}
+
+/** A test opens large, which a chat only allows after a real press. Where it cannot, it runs in the card. */
+function Start({ lesson, open, onStart }: { lesson: Open; open: number; onStart: () => void }) {
+  const name = lesson.purpose === 'exam' ? 'exam' : 'quiz'
+  const asked = lesson.steps.filter((s) => s.question).length
+  return (
+    <main className="lesson" dir={direction(lesson)}>
+      <header><Text as="h1">{lesson.title}</Text>{lesson.why && <Text className="why">{lesson.why}</Text>}</header>
+      <div className="foot"><p className="quiet-text">{open < asked ? `${open} of ${asked} questions left` : `${asked} question${asked === 1 ? '' : 's'}`}{lesson.minutes ? `, about ${lesson.minutes} minutes` : ''}</p><button className="main" onClick={onStart}>{open < asked ? `Go on with the ${name}` : `Start ${name}`}</button></div>
     </main>
   )
 }
@@ -208,20 +259,25 @@ function Unsaved({ count }: { count: number }) {
   return late ? <p className="quiet-text" role="status">Your last answer is not saved yet. You can keep going.</p> : null
 }
 
-function StepView({ step, lesson, known, trace, big, cue, onTry, onOver, onContinue, expectNews }: { step: Step; lesson: Open; known: Record<string, Known>; trace: Trace | undefined; big: boolean; cue: Open['cue']; onTry: (t: Try) => void; onOver: (question: string) => void; onContinue: (() => void) | undefined; expectNews: () => void }) {
+function StepView({ step, lesson, known, closed, trace, big, cue, onTry, onOver, onNext, onContinue, expectNews }: { closed: boolean; /** The next slide opens on a new card, and the teacher makes it. */ onNext: boolean; step: Step; lesson: Open; known: Record<string, Known>; trace: Trace | undefined; big: boolean; cue: Open['cue']; onTry: (t: Try) => void; onOver: (question: string) => void; onContinue: (() => void) | undefined; expectNews: () => void }) {
   const [looked, setLooked] = useState(!step.visual)
   const [read, setRead] = useState(!step.lines.length)
   const [rescued, setRescued] = useState(false)
+  const [asked, setAsked] = useState<string>()
   const done = useCallback(() => setLooked(true), [])
   const q = step.question
   const k = q && known[q.id!]
   const exam = lesson.purpose === 'exam'
-  const settled = !q || !!k?.over || !!k?.waiting || (exam && !!k)
+  const settled = closed || !q || !!k?.over || !!k?.waiting || (exam && !!k)
   const rescue = rescued ? step.rescue : undefined
   // One question at a time: the first one waits while the easier one is open.
   const other = rescue?.question && known[rescue.question.id!]
   const easier = !!rescue?.question && !other?.over && !other?.waiting
   const main = settled && looked && read
+  const next = async () => {
+    setAsked((await say(`Next, please.\n\n(ProfX lesson ${lesson.id})`)) ? 'The next one comes on a new card below.' : 'Say this in the chat: next, please.')
+    expectNews()
+  }
   const wide = step.visual && q && !['compare', 'timeline', 'map', 'page'].includes(step.visual.type)
 
   return (
@@ -239,12 +295,13 @@ function StepView({ step, lesson, known, trace, big, cue, onTry, onOver, onConti
           {!easier && <p className="back-to">Now the first question again.</p>}
         </section>
       )}
-      {q && <div hidden={easier}><QuestionView q={q} kind={step.kind} known={k} exam={exam} helped={rescued} onTry={onTry} onOver={() => onOver(q.id!)} used={lesson.hinted?.[q.id!]} onHint={(count) => void insist(() => call('keep_place', { lesson: lesson.id, hint: { question: q.id!, count } })).catch(() => undefined)} onStuck={step.rescue && !rescued ? () => setRescued(true) : undefined} /></div>}
-      {trace && settled && <Root trace={trace} lesson={lesson} expectNews={expectNews} />}
+      {q && <div hidden={easier}><QuestionView q={q} kind={step.kind} known={k} exam={exam} closed={closed} helped={rescued} onTry={onTry} onOver={() => onOver(q.id!)} used={lesson.hinted?.[q.id!]} onHint={(count) => void insist(() => call('keep_place', { lesson: lesson.id, hint: { question: q.id!, count } })).catch(() => undefined)} onStuck={step.rescue && !rescued ? () => setRescued(true) : undefined} /></div>}
+      {trace && settled && !closed && <Root trace={trace} lesson={lesson} expectNews={expectNews} />}
       <Sources list={[...step.sources, ...(settled ? (q?.sources ?? []) : [])].filter((s) => step.visual?.type !== 'page' || s.file !== step.visual.file || s.page !== step.visual.page)} lesson={lesson.id} />
       <div className="foot">
-        {!exam && step.visual?.type !== 'map' && <More key={step.question?.id ?? step.say} step={step} lesson={lesson} expectNews={expectNews} />}
+        {!exam && !closed && step.visual?.type !== 'map' && <More key={step.question?.id ?? step.say} step={step} lesson={lesson} expectNews={expectNews} />}
         {onContinue && settled && <button className={main ? 'main' : 'soft'} onClick={onContinue}>Continue</button>}
+        {onNext && settled && !k?.waiting && (asked ? <p className="quiet-text" role="status">{asked}</p> : <button className={main ? 'main' : 'soft'} onClick={next}>Next</button>)}
       </div>
     </article>
   )
@@ -336,7 +393,7 @@ function More({ step, lesson, expectNews }: { step: Step; lesson: Open; expectNe
       {open && (
         <div className="more-open">
           <button className="soft" onClick={() => send('Explain this step more simply.')}>Simpler</button>
-          <button className="soft" onClick={() => send('Show me another example of this.')}>Another example</button>
+          <button className="soft" onClick={() => send('Show me another example of this.', 'Asked. It comes on a new card below.')}>Another example</button>
           <button className="soft" onClick={keep}>Save to notes</button>
           <form onSubmit={(e) => { e.preventDefault(); if (ask.trim()) void send(ask.trim(), 'Asked. The answer comes in the chat, or right here.') }}>
             <input dir="auto" value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask about this step" aria-label="Ask about this step" maxLength={500} />
@@ -368,7 +425,7 @@ function Progress({ steps, at, known, seen, exam, onGo }: { steps: Step[]; at: n
 }
 
 /** Says plainly what was shown and what was not, and hands over to the teacher. */
-function End({ lesson, known, expectNews, onGo }: { lesson: Open; known: Record<string, Known>; expectNews: () => void; onGo: (i: number) => void }) {
+function End({ lesson, known, expectNews, onGo, big, send }: { big: boolean; /** A test that was just finished and saved: its result goes into the chat by itself. */ send: boolean; lesson: Open; known: Record<string, Known>; expectNews: () => void; onGo: (i: number) => void }) {
   const [copy, setCopy] = useState<string>()
   // A first guess is there to wake up the topic. It is not counted.
   const asked = lesson.steps.filter((s) => s.question && s.kind !== 'predict')
@@ -378,6 +435,14 @@ function End({ lesson, known, expectNews, onGo }: { lesson: Open; known: Record<
     if (!(await say(`${words}\n\n(ProfX lesson ${lesson.id})`))) setCopy(words)
     expectNews()
   }
+  const told = useRef(false)
+  const ready = send && !open.length && !lesson.handedIn
+  useEffect(() => {
+    if (!ready || told.current) return
+    told.current = true
+    const missed = again.map((s) => `"${s.question!.ask.replaceAll('___', '…').slice(0, 100)}"`)
+    void next([`I finished "${lesson.title}": ${alone.length} of ${asked.length} right on my own.`, missed.length && `To work on: ${missed.join('; ')}.`, sent.length && `${sent.length} in my own words still to mark.`].filter(Boolean).join(' '))
+  }, [ready]) // eslint-disable-line react-hooks/exhaustive-deps
   const part = (title: string, list: Step[]) => list.length > 0 && <section><h2>{title}</h2><ul>{list.map((s) => <Text key={s.id} as="li">{s.question!.ask.replaceAll('___', '…')}</Text>)}</ul></section>
   const back = open.length > 0 && <button className="main" onClick={() => onGo(lesson.steps.indexOf(open[0]!))}>{open.length === 1 ? 'Go to the open question' : 'Go to the first open question'}</button>
   // The answers wait until the exam is handed in, or the blanks could be filled from them.
@@ -390,22 +455,24 @@ function End({ lesson, known, expectNews, onGo }: { lesson: Open; known: Record<
   )
   return (
     <article className="end" aria-live="polite">
-      <h1>{asked.length ? <><span className="score">{alone.length} of {asked.length}</span> on your own</> : 'That is the whole lesson'}</h1>
+      <h1>{asked.length > 2 || (asked.length && TESTS.includes(lesson.purpose)) ? <><span className="score">{alone.length} of {asked.length}</span> on your own</> : 'That is the whole lesson'}</h1>
       <Sure known={asked.flatMap((s) => { const k = known[s.question!.id!]; return k ? [k] : [] })} />
       {lesson.purpose === 'exam' && <ol className="review">{asked.map((s) => { const k = known[s.question!.id!]; return <li key={s.id}><Text>{s.question!.ask}</Text><p className="quiet-text">{k ? { right: 'Right', partly: 'Partly right', wrong: 'Wrong', ungraded: 'With your teacher' }[k.result] : 'Not answered'}</p>{k?.result !== 'right' && <Text className="truth-line">{s.question!.because}</Text>}</li> })}</ol>}
       {lesson.purpose !== 'exam' && <>{part('You can do this alone', alone)}{part('Comes back soon', again)}{part('Still open', open)}{part('With your teacher', sent)}</>}
-      {copy ? <p className="copy">Say this in the chat: {copy}</p> : <div className="foot">{back && !lesson.handedIn ? <><button className="quiet" onClick={() => next()}>What next?</button>{back}</> : <><span /><button className="main" onClick={() => next()}>What next?</button></>}</div>}
+      {copy ? <p className="copy">Say this in the chat: {copy}</p> : ready ? <div className="foot"><Download lesson={lesson} /><p className="quiet-text" role="status">Your result is in the chat.</p></div> : <div className="foot">{back && !lesson.handedIn ? <><button className="quiet" onClick={() => next()}>What next?</button>{back}</> : <><Download lesson={lesson} /><button className="main" onClick={() => next()}>What next?</button></>}</div>}
+      {big && <button className="main" onClick={() => void fullscreen(false)}>Back to the chat</button>}
     </article>
   )
 }
 
 const root = createRoot(document.getElementById('root')!)
 let id: string | undefined
+let card: string | undefined
 let big = false
-const draw = () => root.render(<StrictMode><App key={id} id={id} big={big} /></StrictMode>)
+const draw = () => root.render(<StrictMode><App key={id} id={id} card={card} big={big} /></StrictMode>)
 draw()
 connect(
-  (r) => { const found = read(r, 'lesson'); if (found) { id = found; draw() } else if (r.isError) root.render(<Message text="Nothing to show yet. Your teacher answers in the chat." />) },
+  (r) => { const found = read(r, 'lesson'); if (found) { id = found; card = read(r, 'card'); draw() } else if (r.isError) root.render(<Message text="Nothing to show yet. Your teacher answers in the chat." />) },
   (c) => { if (c.displayMode) { big = c.displayMode === 'fullscreen'; draw() } },
 ).catch(() => root.render(<Message text="This screen could not connect to the chat. The lesson continues in the chat." />))
 // Some phones never pass the lesson on. Say so instead of waiting for ever.

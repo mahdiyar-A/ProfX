@@ -2,6 +2,7 @@
 import { useId, useMemo, useRef } from 'react'
 import type { Answer, Question } from '../shared/lesson.ts'
 import { formula } from '../shared/math.ts'
+import { LETTERS, shuffled } from '../shared/score.ts'
 import { number, Text } from './text.tsx'
 
 export type AnswerProps<T extends Answer['type'] = Answer['type']> = {
@@ -16,15 +17,6 @@ export type AnswerProps<T extends Answer['type'] = Answer['type']> = {
   enter: () => void
 }
 
-/** The same mixed order every time a question is drawn, so nothing jumps after a reload. */
-export function shuffled(count: number, seed: string): number[] {
-  let h = 2166136261
-  for (const ch of seed) h = Math.imul(h ^ ch.codePointAt(0)!, 16777619)
-  const random = () => { h = Math.imul(h ^ (h >>> 15), 2246822519); h = Math.imul(h ^ (h >>> 13), 3266489917); return ((h ^= h >>> 16) >>> 0) / 4294967296 }
-  const out = Array.from({ length: count }, (_, i) => i)
-  for (let i = count - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [out[i], out[j]] = [out[j]!, out[i]!] }
-  return out
-}
 /** Never shows the finished order by accident. */
 export function mixed(count: number, seed: string): number[] {
   const s = shuffled(count, seed)
@@ -59,13 +51,13 @@ function Pick({ q, a, value, set, locked, reveal }: AnswerProps<'choice' | 'many
   return (
     <fieldset className="options" disabled={locked}>
       <legend className="hidden">{a.type === 'many' ? 'Choose all that apply' : 'Choose one'}</legend>
-      {order.map((i) => {
+      {order.map((i, at) => {
         const o = a.options[i]!
         const truth = reveal && o.right
         return (
           <label key={i} className={`option${chosen(i) ? ' mine' : ''}${truth ? ' truth' : ''}`}>
             <input type={a.type === 'many' ? 'checkbox' : 'radio'} name={name} checked={chosen(i)} onChange={() => toggle(i)} />
-            <Text as="span">{o.text}</Text>
+            <span className="place">{LETTERS[at]}</span><Text as="span">{o.text}</Text>
             {truth && <span className="tag">Answer</span>}
           </label>
         )

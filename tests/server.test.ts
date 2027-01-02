@@ -34,7 +34,7 @@ describe('over a real connection', () => {
     const { tools } = await client.listTools()
     const hidden = (t: (typeof tools)[number]) => (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility?.includes('app')
     expect(tools.filter((t) => !hidden(t)).map((t) => t.name).sort()).toEqual(['add_files', 'add_text', 'change_lesson', 'grade_answer', 'next_step', 'read_material', 'save_findings', 'save_ideas', 'save_note', 'show', 'teach'])
-    expect(tools.filter(hidden)).toHaveLength(8)
+    expect(tools.filter(hidden)).toHaveLength(9)
     expect(JSON.stringify(tools.filter((t) => !hidden(t))).length).toBeLessThan(32_000)
   })
   it('a lesson link alone cannot remove or hand in a lesson', async () => {
@@ -98,7 +98,7 @@ describe('over a real connection', () => {
       { kind: 'check', say: 'Broken step' },
     ] })
     const lesson = lessonIn(opened.text)
-    expect(opened.data).toEqual({ lesson })
+    expect(opened.data).toEqual({ lesson, card: expect.any(String) })
     expect(opened.text).toMatch(/Left out[\s\S]*step 4 \(check\)/)
 
     const seen = await call('get_lesson', { lesson })
@@ -113,13 +113,13 @@ describe('over a real connection', () => {
     const said = await call('next_step', { student, intent: 'teach', topic: 'congestion control', lesson })
     expect(said.text.match(/mixes up loss and success/g)!.length).toBeGreaterThan(0)
     expect(said.text).toContain('×1')
-    expect(said.text).toMatch(/the board has to change[\s\S]*Finish this lesson/)
+    expect(said.text).toMatch(/answer it with a card[\s\S]*Finish this lesson/)
     expect(said.text).toContain('Sure but wrong')
 
     const changed = await call('change_lesson', { student, lesson, add: [{ kind: 'teachback', say: 'Teach me.', question: { ask: 'Why does TCP slow down?', because: 'b', newContext: true, answer: { type: 'explain', points: ['Loss means full', 'Less traffic clears it'] } } }], cue: { step: first.id, say: 'Look here again.' } })
     expect(changed.text).toContain('4 steps')
     expect(changed.text).toContain(`call show (what: "lesson", lesson: "${lesson}")`)
-    expect((await call('show', { student, what: 'lesson', lesson })).data).toEqual({ lesson })
+    expect((await call('show', { student, what: 'lesson', lesson })).data).toEqual({ lesson, card: expect.any(String) })
     const now = await call('get_lesson', { lesson })
     expect(now.data.lesson.cue).toMatchObject({ step: first.id })
     expect(now.data.done).toHaveLength(1)

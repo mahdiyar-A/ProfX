@@ -20,7 +20,7 @@ createServer(async (req, res) => {
   if (url.pathname === '/open') {
     const name = url.searchParams.get('lesson')!
     const student = (await Room.open(store, undefined)).code
-    const body = name === 'files' ? { tool: 'add_files', args: { student, course: 'Networks' } } : { tool: 'teach', args: { student, course: 'Test', ...LESSONS[name] } }
+    const body = name === 'files' ? { tool: 'add_files', args: { student, course: 'Networks' } } : { tool: 'teach', args: { student, course: 'Test', ...(url.searchParams.get('goes') === null && { more: false }), ...LESSONS[name] } }
     return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body))
   }
   res.writeHead(200, { 'content-type': 'text/html' }).end(page)

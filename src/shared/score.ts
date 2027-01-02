@@ -8,6 +8,33 @@ export type Mark = { result: Result; mistake?: string; say?: string }
 
 const LETTER = /\p{L}/u
 
+/** The same mixed order every time a question is drawn, so nothing jumps after a reload. */
+export function shuffled(count: number, seed: string): number[] {
+  let h = 2166136261
+  for (const ch of seed) h = Math.imul(h ^ ch.codePointAt(0)!, 16777619)
+  const random = () => { h = Math.imul(h ^ (h >>> 15), 2246822519); h = Math.imul(h ^ (h >>> 13), 3266489917); return ((h ^= h >>> 16) >>> 0) / 4294967296 }
+  const out = Array.from({ length: count }, (_, i) => i)
+  for (let i = count - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [out[i], out[j]] = [out[j]!, out[i]!] }
+  return out
+}
+export const LETTERS = 'ABCDEFGHIJKL'
+
+/** What they typed in the chat, as the card would have sent it: "B", "option c", "A and D", "line 3" or the words of an option. Undefined when it takes a person to read it. */
+export function typed(q: Pick<Question, 'answer' | 'id' | 'ask'>, said: string): unknown {
+  const a = q.answer
+  const s = said.trim()
+  if (a.type === 'number' || a.type === 'blank') return s
+  if (a.type === 'spot') { const line = /^(?:line\s*)?(\d+)[.)]?$/i.exec(s)?.[1]; return line && Number(line) <= a.lines.length && Number(line) > 0 ? Number(line) - 1 : undefined }
+  if (a.type !== 'choice' && a.type !== 'many') return undefined
+  // The letters stand for the order on the card, not the order the teacher wrote them in.
+  const order = shuffled(a.options.length, q.id ?? q.ask)
+  const words = a.options.findIndex((o) => tidy(o.text) === tidy(s))
+  const letters = /^(?:(?:option|answer|it's|its|i think|i say|i pick|i choose)\s+)?(\(?[a-l]\)?(?:(?:\s*(?:,|&|\+|and)\s*)\(?[a-l]\)?)*)(?:[.!)]?$|[.,:;)]\s|\s+(?:because|since)\b)/i.exec(s)?.[1]?.replace(/and|[^a-l]/gi, '').toUpperCase()
+  const picked = words >= 0 ? [words] : [...new Set(letters)].map((l) => order[LETTERS.indexOf(l)])
+  if (!picked.length || picked.includes(undefined)) return undefined
+  return a.type === 'many' ? picked : picked.length === 1 ? picked[0] : undefined
+}
+
 /** Forgives case, accents, spacing, articles and end punctuation, but nothing that changes meaning. */
 export function tidy(s: string): string {
   return plain(powers(s))

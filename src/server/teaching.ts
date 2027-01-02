@@ -37,7 +37,7 @@ export const SITUATIONS = {
   corrects_you_right: { do: 'Say they are right, fix it, and correct anything that depended on it.', never: 'Defend the mistake.' },
   corrects_you_wrong: { do: 'Test the claim together with a concrete case. Stay with the evidence.', never: 'Give in because they insist.' },
   professor_says: { do: 'Check whether it is a course convention. Show the evidence and what the course will expect.', never: 'Agree blindly or insult the professor.' },
-  wrong_belief: { do: 'Give the reason in one line first. Then let a small case show that the belief fails, and ask a new question that would catch it again.', never: 'Hide the reason behind another question.' },
+  wrong_belief: { do: 'The first time it shows, ask one short question that lets them break it themselves: put the answer back in, try a small number, what would follow. One question only. Then give the reason in a line, and ask a new one that would catch it again. If they say they do not know, are upset or short of time, or it was asked before, give the reason straight away.', never: 'Ask a second question before the reason is given.' },
   too_hard: { do: 'Go down one level: smaller numbers, one step, an everyday case.', never: 'Say the same thing in other words.' },
   too_easy: { do: 'Skip the rest of the explanation and give a harder question.', never: 'Finish the planned steps.' },
   changed_topic: { do: 'Say in one line that their place is saved, then start the new topic.', never: 'Make them finish.' },

@@ -57,6 +57,16 @@ export async function fullscreen(on: boolean): Promise<boolean> {
   }
 }
 
+/** True when this chat can save a file for them. */
+export const canDownload = () => !!app.getHostCapabilities()?.downloadFile
+export async function download(name: string, html: string): Promise<boolean> {
+  try {
+    return !(await app.downloadFile({ contents: [{ type: 'resource', resource: { uri: `file:///${encodeURIComponent(name)}`, mimeType: 'text/html', text: html } }] })).isError
+  } catch {
+    return false
+  }
+}
+
 function dress(c: McpUiHostContext | undefined): void {
   if (!c) return
   if (c.theme) applyDocumentTheme(c.theme)

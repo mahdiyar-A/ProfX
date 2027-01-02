@@ -7,12 +7,13 @@ import type { ReadFile } from '../shared/material.ts'
 import { readFile } from '../shared/read-file.ts'
 import { INTENTS, MODES, type Move } from './brain.ts'
 import { HELP } from './help.ts'
-import type { Folders } from './folder.ts'
+import { safeName, type Folders } from './folder.ts'
 import { ANSWERS, format, VISUALS } from './guide.ts'
 import { FindingInput } from './findings.ts'
 import { IdeaInput, keyOf } from './ideas.ts'
 import { newId, Problem, Room, type SavedLesson } from './room.ts'
 import type { Store } from './store.ts'
+import { LETTERS, shuffled } from '../shared/score.ts'
 import { KINDS, SITUATION_NAMES, WAYS } from './teaching.ts'
 
 export type Setup = {
@@ -35,8 +36,9 @@ When someone wants to learn, understand, practise, revise or get unstuck, call n
 - A quick factual question needs no tools. Just answer it.
 - The student only says what they need. You pick the kind of help with \`intent\`: never show a list of features or ask which one they want. If you guessed, say in one line what you are doing, so they can steer.
 - "Explain this" is brief: explain and do not test. "Teach me", a course or an exam is real study, with questions. "Let me read" means no questions. What they say always wins, and they can switch at any moment.
-- Teach with the board (teach) when seeing, trying or being tested helps. In the chat, answer what they asked in under 90 words. Say each thing in one place, the chat or the board, and ask one question at a time.
-- A message ending in "(ProfX lesson ...)" is a button the student pressed on the board. Answer it on the board with change_lesson, not only in the chat.
+- Teach on cards in the chat: call teach for each slide, with one graph, one idea or one worked example on it, and pass \`lesson\` to go on with the same lesson. change_lesson only repairs a card, moves a slider or points.
+- In the chat, write a line or two that lead into the card, or the whole answer when they asked something, in under 90 words. A question stands once, on the card: do not repeat it or its options in the chat. They may tap or type the answer. Typed: save it with grade_answer first.
+- A message ending in "(ProfX lesson ...)" is a button the student pressed on a card. Call next_step with that lesson.
 - You speak first: after a wrong answer, act on it without waiting to be asked.
 - Students come from every course and subject. Never presume one. If you need a sample course before they name theirs, mix subjects and code styles, such as SOCI 1043, BIO 101, ECON 2301, HIST 210 and NURS 220.
 - Never say a student knows something because they said so. Only answers without help count, and the tools keep that record.
@@ -81,10 +83,10 @@ const list = (items: readonly string[]) => items.map((i) => `- ${i}`).join('\n')
 
 /** The commonest way to lose a student is too much at once, and saying it both here and there. */
 const size = (open: number | undefined, steps: number) => open === undefined
-  ? `Size: ${steps === 1 ? '1 short step' : '1 or 2 short steps'} on the board (40 words of \`say\` at most; more only for a quiz, an exam, a sheet or a full lesson they asked for) and under 90 words beside it in the chat. Say each thing in one place only: in the chat the whole answer to what they asked, on the board what they see and try. To get short, drop the lead-in, the praise, the recap and the second example, never a part of the answer. Draw their own problem, sentence or example, not a new one.`
-  : open >= 2
-    ? `Size: ${open} questions on the board still wait for an answer, so add none. Answer in the chat in under 90 words, or put a better step in place of a waiting one with \`replace\`.`
-    : 'Size: under 90 words in the chat, one question at a time, and at most one new step on the board, only for what has to be seen or tried. Never the same thing in both. Look back once: if they gave you several things, or you promised one for later, say in a line what is still open and take it next.'
+  ? `Size: one slide on the card (40 words of \`say\` at most; more steps only for a quiz, an exam, a sheet or something to read)${steps > 1 ? ', the next slide on a new card after they reply' : ''}, and under 90 words in the chat. Say each thing in one place only: in the chat the whole answer to what they asked, on the card what they see and try. The question stands on the card and is not repeated in the chat. To get short, drop the lead-in, the praise, the recap and the second example, never a part of the answer. Draw their own problem, sentence or example, not a new one.`
+  : open >= 1
+    ? `Size: ${open === 1 ? 'a question on the card still waits' : `${open} questions on the card still wait`} for an answer, so ask no other one. Answer in the chat in under 90 words, or put a better question in its place with \`replace\`.`
+    : 'Size: under 90 words in the chat and at most one new slide, on a new card with teach and this `lesson`. Its question stands on the card and is not repeated in the chat. Look back once: if they gave you several things, or you promised one for later, say in a line what is still open and take it next.'
 
 function moveText(move: Move, about = move.idea, waiting?: number | false): string {
   return [
@@ -112,15 +114,17 @@ const ALL_ANSWERS = Object.keys(ANSWERS) as (keyof typeof ANSWERS)[]
 export function lessonText(lesson: SavedLesson): string {
   const step = (s: Step, i: number) => {
     const q = s.question
-    const options = q && (q.answer.type === 'choice' || q.answer.type === 'many') ? ` Options: ${q.answer.options.map((o, k) => `${k + 1}) ${o.text}`).join(' ')}` : ''
+    const options = q && (q.answer.type === 'choice' || q.answer.type === 'many') ? ` Options: ${shuffled(q.answer.options.length, q.id ?? q.ask).map((o, at) => `${LETTERS[at]}) ${(q.answer as { options: { text: string }[] }).options[o]!.text}`).join(' ')}` : ''
     return `${i + 1}. [${s.id}] ${s.kind}: ${s.say.slice(0, 160)}${s.visual ? ` {${s.visual.type}}` : ''}${q ? ` Question ${q.id}: ${q.ask}${options}` : ''}`
   }
   return lesson.steps.map(step).join('\n')
 }
 
-const lessonResult = (lesson: SavedLesson, extra: string[] = []): CallToolResult =>
+const lessonResult = (lesson: SavedLesson, extra: string[] = []): CallToolResult => {
+  const card = lesson.cards?.at(-1)?.id
   // The id is in the text too, because some hosts drop everything but the text on the way to the screen.
-  text([`lesson: ${lesson.id}`, `"${lesson.title}" is on the student's screen with ${lesson.steps.length} step${lesson.steps.length === 1 ? '' : 's'}.`, ...extra].join('\n'), { structuredContent: { lesson: lesson.id } })
+  return text([`lesson: ${lesson.id}`, ...(card ? [`card: ${card}`] : []), `"${lesson.title}" is on the student's screen with ${lesson.steps.length} step${lesson.steps.length === 1 ? '' : 's'}.`, ...extra].join('\n'), { structuredContent: { lesson: lesson.id, ...(card && { card }) } })
+}
 
 export function buildServer(setup: Setup): McpServer {
   const server = new McpServer({ name: 'profx', title: 'ProfX, a teacher in your chat', version: '0.3.0' }, { instructions: INSTRUCTIONS })
@@ -192,6 +196,8 @@ export function buildServer(setup: Setup): McpServer {
     }) : undefined
     const report = a.lesson ? await room.report(a.lesson) : []
     const move = await room.next({ intent: a.intent, noticed: a.noticed, graded: a.graded, hasMaterial: a.has_material, ...(mode && { mode }), ...(a.lesson && { lesson: a.lesson }), ...(a.minutes && { minutes: a.minutes }), ...(deadline && { deadline }), ...(a.topic && { topic: a.topic }), ...(a.idea && { idea: a.idea }), ...(a.course && { course: a.course }), ...(a.kind && { kind: a.kind }) })
+    // Nobody has to remember to close a lesson: it ends when the next idea starts.
+    if (a.lesson && (move.kind === 'wrap_up' || move.rule === 'next idea')) await room.finish(a.lesson)
     const [progress, files, current, weak] = await Promise.all([room.progress(a.course), room.filesFor(a.course), room.student(), room.weakSpots(a.course)])
     const shown = progress.filter((p) => p.level === 'practised' || p.level === 'proven').map((p) => p.name)
     const plan = ['catchup', 'exam', 'resume', 'teach', 'read', 'map'].includes(a.intent) && progress.length > 1 ? await room.plan(a.course) : undefined
@@ -206,7 +212,7 @@ export function buildServer(setup: Setup): McpServer {
     const habits = studying ? await room.habits(a.course) : undefined
     const line = a.lesson ? (await room.lessonLines()).find((l) => l.id === a.lesson) : undefined
     const sitting = a.lesson ? (await room.lesson(a.lesson)).lesson : undefined
-    const settled = line?.state === 'done' && !line.kept && !line.sheet && !sitting!.light && (!['quiz', 'exam'].includes(sitting!.purpose) || sitting!.debriefed)
+    const settled = line?.state === 'done' && sitting!.complete && !line.kept && !line.sheet && !sitting!.light && (!['quiz', 'exam'].includes(sitting!.purpose) || sitting!.debriefed)
     const time = room.time(current, a.course)
     const quiet = QUIET.includes(move.kind)
     const focus = (await room.ideas()).find((i) => i.id === move.idea)
@@ -260,9 +266,9 @@ export function buildServer(setup: Setup): McpServer {
       unread.length && `Nothing on the map yet from: ${unread.slice(0, 12).join(', ')}${unread.length > 12 ? ` and ${unread.length - 12} more` : ''}. If the test covers these, read them and add their ideas with save_ideas, or tell the student the plan leaves them out.`,
       a.has_material && !files.length && 'To quote and highlight their pages, get the file into ProfX: add_files, or add_text with the words you can read. For one short page you can also just teach it.',
       a.intent === 'exam' && !files.length && !a.has_material && !a.lesson && !stopped && OWN_FILES,
-      a.lesson && !stopped && `If their message ends in "(ProfX lesson ...)", they pressed a button on the board, so the board has to change. Simpler: use change_lesson with \`replace\` on that step, with an easier way in${studying ? ' and an easier question, and bring the first one back once that is right' : ''}. Another example: \`add\` it \`after\` that step. In the chat, only one short line that says what changed.`,
-      a.lesson && (report.length ? `In that lesson:\n${list(report)}` : 'They have not answered on the board. If they type in the chat, a full answer to what they said comes first, there, and what they answer there is saved with grade_answer. Add to the board only what has to be seen or tried.'),
-      a.lesson && studying && line?.state !== 'done' && !stopped && move.kind !== 'take_a_break' && 'Finish this lesson. A side question is a detour: answer it, then go back to where they stopped and take the next step on the board with change_lesson. Bring the board in front of them yourself, with show, as soon as there is something on it to do.',
+      a.lesson && !stopped && `If their message ends in "(ProfX lesson ...)", they pressed a button on the board, so answer it with a card. Simpler: use change_lesson with \`replace\` on that step, with an easier way in${studying ? ' and an easier question, and bring the first one back once that is right' : ''}. Another example, or next: teach with this \`lesson\`, which opens a new card. In the chat, only one short line.`,
+      a.lesson && (report.length ? `In that lesson:\n${list(report)}` : 'They have not answered on the card. If they typed the answer in the chat, save it with grade_answer first: it counts the same. If they asked something, a full answer to that comes first, in the chat.'),
+      a.lesson && studying && line?.state !== 'done' && !stopped && move.kind !== 'take_a_break' && 'Finish this lesson. A side question is a detour: answer it, then go back to where they stopped. The next slide goes on a new card: teach with this lesson id. If the open question has scrolled out of sight, bring it back yourself with show (what: "lesson").',
       unfinished.length > 0 && `Still open: ${unfinished.map((l) => `"${l.title}"${l.course ? ` in ${l.course}` : ''}, ${l.answered} of ${l.of} ${l.read ? 'parts read' : 'answered'} (lesson ${l.id})`).join('; ')}.${move.rule === 'which lesson' ? '' : ' Offer to finish it, or go on from there.'}`,
       leftBehind.length > 0 && `They left "${leftBehind[0]!.title}" unfinished, ${leftBehind[0]!.answered} of ${leftBehind[0]!.of} (lesson ${leftBehind[0]!.id}). Its open questions stay open and do not count as known. When this topic is through, offer once to go back to it.`,
       settled && `"${line!.title}" is done. Say so, and ask in one short line if they want to keep the lesson. Yes: change_lesson with \`keep\` true. No: \`keep\` false, which removes it; what they showed stays. A finished lesson is not resumed.`,
@@ -416,40 +422,43 @@ export function buildServer(setup: Setup): McpServer {
   const steps = z.array(z.looseObject({ kind: z.string(), say: z.string() })).max(20)
   const teachInput = z.object({
     student, course,
+    lesson: z.string().max(40).optional().describe('The open lesson this slide belongs to. Leave out for a new lesson'),
     title: z.string().trim().min(1).max(100),
     why: z.string().max(300).optional().describe('One line on why this matters to them'),
     purpose: Purpose.default('teach'),
     ideas: z.array(z.union([z.string().trim().min(1).max(80), IdeaInput])).max(12).default([]).describe('Names of the ideas taught. For a new one send {name, kind, gist}'),
     language: z.string().max(40).optional(), minutes: z.number().positive().max(240).optional(),
     steps: steps.min(1).describe('In the format next_step returned'),
-    more: z.boolean().default(false).describe('True if you will add further steps with change_lesson right after'),
+    more: z.boolean().optional().describe('Leave out. A lesson goes on until its idea is through; a quiz, an exam, a sheet and something to read are whole at once. false closes the lesson with this slide'),
   })
   registerAppTool(server, 'teach', {
     title: 'Teach on the board',
-    description: `Opens an interactive lesson, quiz, visual, exam or cheat sheet on the student's screen. Call next_step first: it returns the format for \`steps\`. Send 1 or 2 steps for a first answer, up to 6 for a quiz, an exam, a sheet or a full lesson, then add more with change_lesson. Visuals: ${Object.keys(VISUALS).join(', ')}. Questions: ${Object.keys(ANSWERS).join(', ')}. ProfX checks everything and tells you exactly what to fix. Solve every question yourself before you send it.`,
+    description: `Opens a card in the chat with one slide of a lesson, or a whole quiz, exam, cheat sheet or something to read. Call next_step first: it returns the format for \`steps\`. For a lesson send 1 step: one graph, one idea or one worked example, with its question. For the next slide call teach again with \`lesson\`: it opens a new card, and the ones above stay readable but take no more answers. For a quiz, an exam or a sheet send all steps. Visuals: ${Object.keys(VISUALS).join(', ')}. Questions: ${Object.keys(ANSWERS).join(', ')}. ProfX checks everything and tells you exactly what to fix. Solve every question yourself before you send it.`,
     inputSchema: teachInput,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     _meta: ui(LESSON_SCREEN),
   }, (given) => safely(async () => {
     const room = await need(given.student)
     const a = await named(room, given)
-    const { lesson, problems, notes } = await room.teach({ title: a.title, purpose: a.purpose, ideas: a.ideas, steps: a.steps, complete: !a.more, ...(a.why && { why: a.why }), ...(a.course && { course: a.course }), ...(a.language && { language: a.language }), ...(a.minutes && { minutes: a.minutes }) })
+    const { lesson, problems, notes } = await room.teach({ title: a.title, purpose: a.purpose, ideas: a.ideas, steps: a.steps, ...(a.more !== undefined && { complete: !a.more }), ...(a.lesson && { lesson: a.lesson }), ...(a.why && { why: a.why }), ...(a.course && { course: a.course }), ...(a.language && { language: a.language }), ...(a.minutes && { minutes: a.minutes }) })
     const page = lesson.purpose === 'sheet' ? await toFolder(lesson) : undefined
     return lessonResult(lesson, [
       lessonText(lesson),
+      a.lesson && lesson.id !== a.lesson ? 'This opened as a new lesson, because the other one is a quiz, a sheet or full.' : '',
+      !lesson.complete && a.steps.length > 1 ? 'Several slides went on one card. Next time one slide for each card, and wait for their reply.' : '',
       page ? `Also saved as a page to print: ${page}` : '',
       problems.length ? `Left out, so not on the screen. Fix them and send only those with change_lesson:\n${list(problems)}` : '',
       notes.length ? list(notes) : '',
-      'If the screen does not appear for the student, teach these steps in the chat one at a time and wait for each answer.',
+      'If the card does not appear for the student, teach it in the chat in words: describe the graph, give the options as A, B, C in the order above, and wait for the letter.',
     ].filter(Boolean))
   }))
 
   server.registerTool('change_lesson', {
-    title: 'Change the open lesson',
-    description: 'Adds steps to the lesson on the student\'s screen, replaces one, or points at something: `cue` moves them to a step, sets sliders or a frame of its visual, and says a line. Use it to react while they work, instead of opening a new lesson.',
+    title: 'Repair or point on a card',
+    description: 'Changes the card that is already in the chat: replaces a step, or points at something. `cue` moves them to a step, sets sliders or a frame of its visual, and says a line. Also closes, hands in or keeps a lesson. The next slide is not a change: use teach with `lesson`.',
     inputSchema: z.object({
       student, lesson: z.string().min(1).max(40),
-      add: steps.optional(), after: z.string().max(60).optional().describe('Step id to add after. Default: the end'),
+      add: steps.optional().describe('Only steps that were refused, or more questions for an open quiz'), after: z.string().max(60).optional().describe('Step id to add after. Default: the end'),
       replace: z.array(z.object({ step: z.string().max(60), with: z.looseObject({ kind: z.string(), say: z.string() }) })).max(6).optional(),
       cue: z.object({ step: z.string().max(60).optional(), frame: z.number().int().min(0).max(60).optional(), set: z.record(z.string(), z.number()).optional().describe('Slider or part values by name'), say: z.string().max(300).optional() }).optional(),
       void: z.array(z.string().max(60)).max(6).optional().describe('Step ids whose answer key was wrong. Their marks are removed'),
@@ -473,12 +482,12 @@ export function buildServer(setup: Setup): McpServer {
     if (removed !== undefined && !a.add && !a.replace && !a.cue && a.complete === undefined) return text(`Removed ${removed} mark${removed === 1 ? '' : 's'}.`)
     const { lesson, problems, notes, done } = await room.changeLesson(a.lesson, { ...(a.add && { add: a.add }), ...(a.after && { after: a.after }), ...(a.replace && { replace: a.replace }), ...(a.cue && { cue: a.cue }), ...((a.complete !== undefined || a.add?.length) && { complete: a.complete ?? true }) })
     if (done && lesson.purpose === 'sheet') await toFolder(lesson)
-    return text([removed !== undefined && `Removed ${removed} mark${removed === 1 ? '' : 's'}.`, `${done ? `Done: ${done}.` : problems.length ? 'Nothing was changed.' : 'Done.'} The lesson has ${lesson.steps.length} steps: ${lesson.steps.map((s) => `${s.id} (${s.kind})`).join(', ')}`, problems.length ? `NOT applied. Fix these and send them again:\n${list(problems)}` : '', notes.length ? list(notes) : '', done ? `This changed the board where it already is. If anything was said in the chat since it was last shown, it is out of sight: call show (what: "lesson", lesson: "${lesson.id}") now, before you write. Never wait for them to ask where it went.` : ''].filter(Boolean).join('\n'))
+    return text([removed !== undefined && `Removed ${removed} mark${removed === 1 ? '' : 's'}.`, `${done ? `Done: ${done}.` : problems.length ? 'Nothing was changed.' : 'Done.'} The lesson has ${lesson.steps.length} steps: ${lesson.steps.map((s) => `${s.id} (${s.kind})`).join(', ')}`, problems.length ? `NOT applied. Fix these and send them again:\n${list(problems)}` : '', notes.length ? list(notes) : '', done ? `This changed the card where it already is. If anything was said in the chat since, it is out of sight: call show (what: "lesson", lesson: "${lesson.id}") now, before you write. Never wait for them to ask where it went.` : ''].filter(Boolean).join('\n'))
   }))
 
   server.registerTool('grade_answer', {
     title: 'Mark an answer in their own words',
-    description: 'Marks "explain" answers. Say for each required point, in order, whether the answer really covers it. Be strict on meaning and kind about wording. The result and the next move follow from that. Also records any other question they answered in the chat because the screen did not show: pass their words in `answer` and one value in `covered`. For something they worked out in the chat that was never on the board, leave out `question` and send `idea`, `asked` and `answer`: that counts as evidence too.',
+    description: 'Marks "explain" answers. Say for each required point, in order, whether the answer really covers it. Be strict on meaning and kind about wording. The result and the next move follow from that. Also saves any other question they answered by typing in the chat: pass exactly what they typed in `answer`, such as "B" or "12 m", and one value in `covered`. It counts like a tap on the card, and once if they did both. For something they worked out in the chat that was never on the board, leave out `question` and send `idea`, `asked` and `answer`: that counts as evidence too.',
     inputSchema: z.object({
       student, lesson: z.string().min(1).max(40).optional().describe('Leave out if there is no lesson on the board'), question: z.string().min(1).max(60).optional(),
       idea: z.string().max(80).optional().describe('Only without `question`: the saved idea it shows'), asked: z.string().max(300).optional().describe('Only without `question`: what they were working out'), alone: z.boolean().optional().describe('Needed without `question`: true if they did it without your help, false if you helped'),
@@ -507,7 +516,7 @@ export function buildServer(setup: Setup): McpServer {
     if (a.what === 'lesson') {
       const id = a.lesson ?? (await room.student()).current
       if (!id) throw new Problem('There is no saved lesson yet.')
-      const { lesson } = await room.lesson(id)
+      const lesson = await room.present(id)
       return lessonResult(lesson, [lessonText(lesson), ...(await room.report(id))])
     }
     const lesson = await room.picture(a.what, a.course)
@@ -539,12 +548,24 @@ export function buildServer(setup: Setup): McpServer {
     description: 'Used by the ProfX screen.', inputSchema: z.object({ lesson: link, have: z.number().int().optional() }), annotations: { readOnlyHint: true }, _meta: onlyScreen,
   }, (a) => safely(async () => {
     const room = await Room.byLink(store, a.lesson, 'lesson', now)
-    const { lesson, rev } = await room.lesson(a.lesson)
+    const { lesson, rev: saved } = await room.lesson(a.lesson)
+    const answers = (await room.attempts()).filter((x) => x.lesson === a.lesson)
+    // An answer typed in the chat changes no lesson, and the card still has to show it.
+    const rev = saved * 1000 + answers.length
     if (a.have === rev) return data({ rev })
-    const done = (await room.attempts()).filter((x) => x.lesson === a.lesson).map((x) => ({ question: x.question, result: x.result, helped: x.helped || x.hints > 0, answer: x.answer, confidence: x.confidence }))
+    const done = answers.map((x) => ({ question: x.question, result: x.result, helped: x.helped || x.hints > 0, answer: x.answer, confidence: x.confidence }))
     // A lesson id opens that lesson, so a page that may be shared lists the others without theirs.
     const shelf = lesson.shelf && (setup.local ? await room.lessonLines(lesson.shelf.course) : lesson.shelf.lines)
     return data({ rev, lesson, done, ...(shelf && { shelf }) })
+  }))
+  registerAppTool(server, 'get_print', {
+    description: 'Used by the ProfX screen.', inputSchema: z.object({ lesson: link }), annotations: { readOnlyHint: true }, _meta: onlyScreen,
+  }, (a) => safely(async () => {
+    const room = await Room.byLink(store, a.lesson, 'lesson', now)
+    const { lesson } = await room.lesson(a.lesson)
+    // The page has the answers on it.
+    if (lesson.ideas.length && lesson.purpose !== 'sheet' && !(await room.isDone(a.lesson))) throw new Problem('Finish the lesson first.')
+    return data({ name: `${safeName(lesson.title)}.html`, html: (await import('./page.tsx')).pageOf(lesson, lesson.course ?? '') })
   }))
   registerAppTool(server, 'keep_place', {
     description: 'Used by the ProfX screen.',

@@ -27,14 +27,16 @@ type Props = {
   /** Hints opened on an earlier visit. They stay open and stay counted. */
   used?: number | undefined
   onHint?: ((count: number) => void) | undefined
+  /** An older card: it can be read, and answers go on the newest one. */
+  closed?: boolean | undefined
 }
 
 /** Answers not sent yet, so a look at another step does not lose what was typed. */
 const drafts = new Map<string, unknown>()
 const opened = new Map<string, number>()
 
-export function QuestionView({ q, kind, known, exam, helped, onTry, onOver, onStuck, used = 0, onHint }: Props) {
-  const [value, setDraft] = useState<unknown>(() => (known?.over || known?.waiting ? known.given : drafts.get(q.id!)))
+export function QuestionView({ q, kind, known, exam, helped, onTry, onOver, onStuck, used = 0, onHint, closed = false }: Props) {
+  const [draft, setDraft] = useState<unknown>(() => drafts.get(q.id!))
   const setValue = (v: unknown) => { drafts.set(q.id!, v); setDraft(v) }
   const [hints, setShownHints] = useState(() => Math.min(q.hints.length, Math.max(used, opened.get(q.id!) ?? 0)))
   const setHints = (n: number) => { opened.set(q.id!, n); setShownHints(n); onHint?.(n) }
@@ -42,14 +44,17 @@ export function QuestionView({ q, kind, known, exam, helped, onTry, onOver, onSt
   const [checked, setChecked] = useState(false)
   const [note, setNote] = useState('')
   const [shown, setShown] = useState(false)
+  const [model, setModel] = useState(false)
   const seen = useRef(Date.now())
   const last = tries.at(-1)
+  // Answered on an earlier visit, or typed in the chat while this card was open.
+  const value = !last && (known?.over || known?.waiting) ? known.given : draft
   const a = q.answer
   const own = a.type === 'explain'
   // One honest attempt when it is a check or a prediction. While practising, wrong is a reason to go again.
   const again = kind === 'try' && !exam
   const over = shown || known?.over || (!!last && (last.result === 'right' || !again || tries.length >= 3))
-  const locked = checked || over
+  const locked = checked || over || closed
   useEffect(() => { if (over && !known?.over && !own) onOver() }, [over]) // eslint-disable-line react-hooks/exhaustive-deps
   const feedback = useRef<HTMLDivElement>(null)
   // The pressed button is gone after checking, so a keyboard user continues from the answer.
@@ -85,7 +90,7 @@ export function QuestionView({ q, kind, known, exam, helped, onTry, onOver, onSt
       <div ref={feedback} tabIndex={-1} className="feedback" aria-live="polite">
         {exam && (last || known) && <p className="quiet-text">Saved. You see how it went at the end.</p>}
         {!exam && own && (last || known?.waiting) && !known?.over && <p>{known?.unsent ? 'Now say in the chat: check my answer.' : 'Sent. Your teacher reads it in the chat and replies there.'}</p>}
-        {!exam && own && known?.over && <Verdict result={known.result}><Text>{q.because}</Text></Verdict>}
+        {!exam && own && known?.over && <Verdict result={known.result}>{known.result === 'right' || model ? <Text>{q.because}</Text> : <><p>Your teacher says in the chat what is still missing. Try it once more in your own words first.</p>{!closed && <button className="quiet" onClick={() => setModel(true)}>Show a model answer</button>}</>}</Verdict>}
         {!exam && !own && over && (
           <Verdict result={shown ? 'ungraded' : (mark?.result ?? known!.result)}>
             {mark?.say && <Text>{mark.say}</Text>}
@@ -98,7 +103,7 @@ export function QuestionView({ q, kind, known, exam, helped, onTry, onOver, onSt
         {!exam && !own && !over && checked && mark && <Verdict result={mark.result}>{mark.say ? <Text>{mark.say}</Text> : <p>{q.hints[hints] ? 'Take a hint, or look at it again.' : 'Look at it again.'}</p>}</Verdict>}
       </div>
 
-      {!over && !(own && (last || known?.waiting)) && !(exam && known) && (
+      {!closed && !over && !(own && (last || known?.waiting)) && !(exam && known) && (
         <div className="actions">
           {checked ? (
             <>

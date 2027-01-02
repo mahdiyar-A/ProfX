@@ -17,6 +17,8 @@ export type Attempt = {
   newContext: boolean
   guessable: boolean
   answer?: string
+  /** Typed in the chat instead of on the card. */
+  typed?: true
   /** What the idea was shown with, such as a graph or traced code. */
   visual?: string
   /** From seeing the question to answering it, when the screen knows. */

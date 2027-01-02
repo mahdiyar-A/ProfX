@@ -157,6 +157,7 @@ test('the teacher can change the lesson without disturbing the student', async (
 
 test('coming back opens where the student stopped', async ({ page }) => {
   const app = await open(page, 'exam')
+  await button(app, 'Start exam').click()
   await app.getByText('It halves').click()
   await button(app, 'Fairly sure').click()
   await expect(app.getByText('You see how it went at the end')).toBeVisible()
@@ -164,6 +165,7 @@ test('coming back opens where the student stopped', async ({ page }) => {
   await page.waitForTimeout(500)
   const id = await page.evaluate(() => (window as any).result.structuredContent.lesson as string)
   await page.goto(`/?again=${id}`)
+  await button(page.frameLocator('iframe'), 'Go on with the exam').click()
   await expect(page.frameLocator('iframe').getByText('What is half of 40?')).toBeVisible()
 })
 
@@ -215,6 +217,7 @@ test('a hint stays open and counted after coming back', async ({ page }) => {
 
 test('an exam with an open question gives no answers away', async ({ page }) => {
   const app = await open(page, 'exam')
+  await button(app, 'Start exam').click()
   await app.locator('.progress li button').nth(1).click()
   await app.getByRole('textbox').fill('20')
   await button(app, 'Fairly sure').click()
