@@ -47,6 +47,10 @@ describe('a fading student', () => {
   it('"what?" brings no new example', async () => {
     const s = await student([idea('Loss')])
     const { id } = await s.open([ask('Loss')])
+    // Real chats report both at once. Neither may ask for a question while the other forbids it.
+    const both = await s.next('unstick', { lesson: id, noticed: ['overloaded', 'lost_thread'] })
+    expect(both).toMatchObject({ rule: 'overloaded', steps: [], visuals: [] })
+    expect(both.how).not.toMatch(/easy question/)
     expect(await s.next('teach', { lesson: id, noticed: ['lost_thread'] })).toMatchObject({ rule: 'lost the thread', steps: [], visuals: [], how: expect.stringMatching(/No new example and no new question/) })
   })
 })

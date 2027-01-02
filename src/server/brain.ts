@@ -228,7 +228,7 @@ const RULES: Rule[] = [
   // What they say now decides the move, not only its tone.
   ['overloaded', (s) => s.learning && noticed(s, 'overloaded'), (s) => s.recent.at(-1)?.rule === 'overloaded'
     ? { kind: 'wrap_up', why: 'That is plenty for one go. The rest waits.', how: 'Two lines on what they have now. Offer to stop here, or one easy question on something they know.' }
-    : { kind: 'brief', why: 'Nothing new now. Let us join up what you have.', how: `${SITUATIONS.overloaded.do} Two or three lines on how ${name(s)} fits with what they have shown, one small picture if it helps, then one easy question on it.`, steps: ['recap', 'check'] }],
+    : { kind: 'brief', why: 'Nothing new now. Let us join up what you have.', how: `${SITUATIONS.overloaded.do} Two or three lines on how ${name(s)} fits with what they have shown, from the example that is already there. No new example and no new question. Then wait for their reply.`, steps: [], visuals: [] }],
   ['lost the thread', (s) => s.learning && noticed(s, 'lost_thread') && s.recent.at(-1)?.rule !== 'lost the thread', () => ({ kind: 'brief', why: '', how: SITUATIONS.lost_thread.do })],
   ['form of the exam', (s) => s.learning && noticed(s, 'exam_form') && s.recent.at(-1)?.rule !== 'form of the exam', (s) => ({ kind: 'practise', why: 'Now the way the exam wants it.', how: `${SITUATIONS.exam_form.do} One question on ${name(s)} written like their exam, with its marks. They answer in full, then compare with a model answer line by line.`, steps: ['try'] })],
   // The record says stuck, the teacher hears bored. One hard question tells the two apart.

@@ -94,7 +94,7 @@ const list = (items: readonly string[]) => items.map((i) => `- ${i}`).join('\n')
 const size = (open: number | undefined, steps: number) => open === undefined
   ? `Size: one slide on the card (more steps only for a quiz, an exam, a sheet or something to read)${steps > 1 ? ', the next slide on a new card after they reply' : ''}. Say each thing in one place only: in the chat the whole answer to what they asked, on the card what they see and try. The question stands on the card and is not repeated in the chat. There is no word limit. Leave out every line that does not help them get this idea right now: the lead-in, the praise, the recap, the second example. Never leave out a part of the answer. Draw their own problem, sentence or example, not a new one.`
   : open >= 1
-    ? `Size: ${open === 1 ? 'a question on the card still waits' : `${open} questions on the card still wait`} for an answer, so ask no other one. Answer in the chat, or put a better question in its place with \`replace\`.`
+    ? `Size: ${open === 1 ? 'a question on the card still waits' : `${open} questions on the card still wait`} for an answer, so ask no other one. Answer in the chat and leave it there. Put a better one in its place with \`replace\` only when the move above asks for a question.`
     : 'Size: in the chat only lines that help them get this idea right now, and at most one new slide, on a new card with teach and this `lesson`. Its question stands on the card and is not repeated in the chat. Look back once: if they gave you several things, or you promised one for later, say in a line what is still open and take it next.'
 
 function moveText(move: Move, about = move.idea, waiting?: number | false): string {
