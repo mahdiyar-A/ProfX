@@ -103,3 +103,18 @@ test('a half answer in their own words hides the model answer until they ask for
   await button(app, 'Show a model answer').click()
   await expect(app.getByText('That is how it works.')).toBeVisible()
 })
+
+test('the last page says what comes next and why', async ({ page }) => {
+  await ready(page, 'lesson=choice')
+  const { student } = await here(page)
+  await call(page, 'save_ideas', { student, course: 'Next', ideas: [{ name: 'This one', gist: 'g' }, { name: 'After this', gist: 'g' }] })
+  const step = (ask: string) => ({ kind: 'check', say: 'x', question: { ask, because: 'b', newContext: true, answer: { type: 'number', value: '20' } } })
+  const made = await call(page, 'teach', { student, title: 'This one', course: 'Next', ideas: ['This one'], more: false, steps: [step('One?'), step('Two?'), step('Three?')] })
+  const app = await ready(page, `again=${made.data.lesson}&card=${made.data.card}`)
+  for (let i = 0; i < 3; i++) {
+    await app.getByRole('textbox').fill('20')
+    await button(app, 'Certain').click()
+    await button(app, 'Continue').click()
+  }
+  await expect(app.getByText(/Next is After this/)).toBeVisible()
+})

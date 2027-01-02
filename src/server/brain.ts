@@ -63,6 +63,10 @@ export type Situation = {
   unstarted?: { id: string; title: string }
   /** The plan for today, when an exam is near. `last` is the day before it. */
   plan?: { today: string[]; last: boolean }
+  /** Ways that were tried on this idea before it was put aside, in an earlier sitting. */
+  tried?: MoveKind[]
+  /** They named only the course itself, so there is no single idea to teach yet. */
+  wholeCourse?: boolean
   /** Moves made in this sitting. */
   recent: { kind: MoveKind; idea?: string; then?: string; rule?: string }[]
   /** A quiz is running or nobody acts on this move, so the sitting is not commented on. */
@@ -167,7 +171,7 @@ const RULES: Rule[] = [
   ['check their work', (s) => noticed(s, 'check_my_work'), (s) => ({ kind: 'ask_diagnostic', why: '', how: `Say which part holds. ${SITUATIONS.check_my_work.do} If all of it is right, say so and stop there.${s.graded === 'yes' ? ' It is graded, so do not give the corrected version.' : ''}`, steps: [] })],
   // A second example would be a refusal in disguise. They need help with their own page now.
   ['graded, example given', (s) => s.graded === 'yes' && made(s, 'similar_example') && noticed(s, 'just_answer', 'write_it_for_me'), () => ({
-    kind: 'practise', why: '', how: 'No new example and no new lesson. Work on their own text in the chat: say what already works in what they wrote and the one thing that would lift it most. Give a frame with blanks only they can fill for the part they are on, and a line on each part that is still missing. If time is short, add minutes. Then ask for the next line. Keep it under 150 words.' })],
+    kind: 'practise', why: '', how: 'No new example and no new lesson. Work on their own text in the chat: say what already works in what they wrote and the one thing that would lift it most. Give a frame with blanks only they can fill for the part they are on, and a line on each part that is still missing. If time is short, add minutes. Then ask for the next line.' })],
   ['graded work', (s) => s.graded === 'yes' && ((s.intent === 'assignment' && untouched(s)) || s.intent === 'answer' || noticed(s, 'just_answer', 'write_it_for_me')), (s) => ({
     kind: 'similar_example', why: 'This one is graded, so we work through a similar one and you do yours.',
     how: noticed(s, 'write_it_for_me') ? SITUATIONS.write_it_for_me.do : 'Say what the task is asking, solve a parallel problem with different numbers or a different case, then ask for their first step on the real one.',
@@ -176,7 +180,7 @@ const RULES: Rule[] = [
   ['upset', (s) => noticed(s, 'upset') && !made(s, 'easy_win'), (s) => ({ kind: 'easy_win', why: 'One small piece first.', how: `${SITUATIONS.upset.do} Pick the easiest useful part of ${s.focus?.name ?? nextIdea(s)?.name ?? 'what they are working on'}.`, steps: ['explain', 'try'], visuals: visualsFor(s).slice(0, 1) })],
   ['says tired', (s) => noticed(s, 'tired') && !wantsThis(s) && !made(s, 'take_a_break'), (s) => takeBreak(s)],
   ['still tired', (s) => noticed(s, 'tired') && !wantsThis(s), (s) => {
-    const easy = s.recent.at(-1)?.rule === 'still tired' ? undefined : s.ideas.find((i) => stateOf(s.attempts.filter((a) => a.idea === i.id), s.now).level.startsWith('pr'))
+    const easy = s.recent.at(-1)?.rule === 'still tired' ? undefined : easyOne(s)
     return easy
       ? { kind: 'review', idea: easy.id, why: 'Then only something you already know, and we stop there.', how: `One easy question on ${easy.name}. Then save their place and stop, or go on only if they ask.`, steps: ['check'] }
       : { kind: 'wrap_up', why: 'Good place to stop. Your place is saved.', how: 'Say in a line what they did today and what comes first next time. No question.' }
@@ -201,7 +205,7 @@ const RULES: Rule[] = [
 
   // Before the last answer: with hours left, the next question is not what they asked for.
   ['plan the time', (s) => s.intent === 'catchup' && s.ideas.length > 0 && minutesLeft(s) < 180 && !noticed(s, 'wrong_belief') && s.recent.at(-1)?.kind !== 'plan_time', () => ({
-    kind: 'plan_time', why: '', how: 'Answer in the chat with the plan first: what to do in which order with minutes for each, what to skip and why, and the last few minutes for recalling it without notes. Next to each part, write the one or two facts it comes down to (what, where, what goes in and out), so they can study from the plan itself and not only read a timetable. Skip small details that the course does not clearly ask for, also when they are on the path. If you do not know what the test covers, ask them for the list in one line. Up to 200 words. No new lesson in this message. Then ask one quick question on the first idea.' })],
+    kind: 'plan_time', why: '', how: 'Answer in the chat with the plan first: what to do in which order with minutes for each, what to skip and why, and the last few minutes for recalling it without notes. Next to each part, write the one or two facts it comes down to (what, where, what goes in and out), so they can study from the plan itself and not only read a timetable. Skip small details that the course does not clearly ask for, also when they are on the path. If you do not know what the test covers, ask them for the list in one line. No new lesson in this message. Then ask one quick question on the first idea.' })],
 
   // what the last answer showed
   ['quiz still open', (s) => !!s.quizOpen, () => ({ kind: 'quiz', why: '', how: 'They are in the middle of it. Answer what they asked in a line, without giving a solution away, and let them finish the questions on the screen.' })],
@@ -209,6 +213,10 @@ const RULES: Rule[] = [
     kind: 'debrief', why: s.quizzed!.fix ? 'Here is how it went, and the one thing to fix first.' : 'Here is how it went.',
     how: `${s.quizzed!.waiting ? 'First mark the waiting answer with grade_answer. ' : ''}They got ${s.quizzed!.right} of ${s.quizzed!.of} right. Say that in one line and name what they clearly have. ${s.quizzed!.fix ? `Then fix this one first: ${s.quizzed!.fix}. Give the reason, and add one new question that would catch it again. Mention the other misses in a line each.` : s.quizzed!.blank ? '' : 'Then offer something harder or the next idea.'} ${s.quizzed!.blank ? `${s.quizzed!.blank} left blank. Without blame, ask in one line if they ran out of time or did not know, and go through the blanks before anything new. ` : ''}No new quiz yet.`,
     steps: s.quizzed!.fix ? ['explain', 'check'] : [], visuals: visualsFor(s) })],
+  ['cover the rest', (s) => !!s.focus && !s.quiet && (s.justAnswered || noticed(s, 'wrong_belief')) && s.sitting.here.asked >= 2 && uncovered(s).length > 0, (s) => {
+    const next = uncovered(s)[0]!
+    return { kind: 'practise', idea: next.id, why: `${next.name} has not had a question yet, and the test is close. Then we come back to ${name(s)}.`, how: `First a line or two on what they just said: what holds, and the reason if it was wrong. Then one question on ${next.name}, with the one thing they need for it. When every topic has had one, go back to what was still wrong.`, steps: ['try'], visuals: visualsFor({ ...s, focus: next }) }
+  }],
   // What they just said comes before an older slip.
   ['said what they believe', (s) => noticed(s, 'wrong_belief') && s.learning && s.notYet < 6, (s) => ({ kind: 'correct_belief', why: '', how: SITUATIONS.wrong_belief.do, steps: ['explain', 'predict', 'check'], visuals: visualsFor(s) })],
   ['certain but wrong', (s) => s.last?.result === 'wrong' && s.last.confidence === 3 && !usedTwice(s, 'correct_belief'), (s) => ({
@@ -216,16 +224,17 @@ const RULES: Rule[] = [
     how: `Say clearly that it is not right and what is. ${s.last?.mistake ? `They believe: "${s.last.mistake}". ` : ''}Show a simple case where that belief gives an impossible result, then ask a new question that would catch it again.`,
     steps: ['explain', 'try'], visuals: visualsFor(s) })],
   ['only a slip', (s) => !!s.last && s.last.result !== 'right' && noticed(s, 'slip') && !usedTwice(s, 'target_mistake'), () => ({ kind: 'target_mistake', why: 'You know this one. Look at that line again.', how: SITUATIONS.slip.do, steps: [] })],
-  ['time is up', (s) => s.minutes === 0 && !wantsThis(s) && !made(s, 'wrap_up'), () => ({ kind: 'wrap_up', why: 'That is the time you had.', how: 'If they just answered, one line on that first. Say what they can now do alone and the one thing to look at next. Offer to go on if they have more time.', steps: ['recap'] })],
+  ['time is up', (s) => s.minutes === 0 && !wantsThis(s) && !made(s, 'wrap_up'), (s) => ({ kind: 'wrap_up', why: 'That is the time you had.', how: `If they just answered, one line on that first. Say what they can now do alone and the one thing to look at next.${takeAlong(s)} Offer to go on if they have more time.`, steps: ['recap'] })],
   // What they say now decides the move, not only its tone.
   ['overloaded', (s) => s.learning && noticed(s, 'overloaded'), (s) => s.recent.at(-1)?.rule === 'overloaded'
     ? { kind: 'wrap_up', why: 'That is plenty for one go. The rest waits.', how: 'Two lines on what they have now. Offer to stop here, or one easy question on something they know.' }
     : { kind: 'brief', why: 'Nothing new now. Let us join up what you have.', how: `${SITUATIONS.overloaded.do} Two or three lines on how ${name(s)} fits with what they have shown, one small picture if it helps, then one easy question on it.`, steps: ['recap', 'check'] }],
-  ['lost the thread', (s) => s.learning && noticed(s, 'lost_thread') && s.recent.at(-1)?.rule !== 'lost the thread', () => ({ kind: 'map', why: '', how: `${SITUATIONS.lost_thread.do} Use the map if one is saved: you are here, this leads there.`, visuals: ['map'] })],
+  ['lost the thread', (s) => s.learning && noticed(s, 'lost_thread') && s.recent.at(-1)?.rule !== 'lost the thread', () => ({ kind: 'brief', why: '', how: SITUATIONS.lost_thread.do })],
   ['form of the exam', (s) => s.learning && noticed(s, 'exam_form') && s.recent.at(-1)?.rule !== 'form of the exam', (s) => ({ kind: 'practise', why: 'Now the way the exam wants it.', how: `${SITUATIONS.exam_form.do} One question on ${name(s)} written like their exam, with its marks. They answer in full, then compare with a model answer line by line.`, steps: ['try'] })],
   // The record says stuck, the teacher hears bored. One hard question tells the two apart.
   ['two readings', (s) => (!!s.sitting.signs.up_and_down || !!s.sitting.signs.help_every_time || !!s.sitting.signs.fading) && noticed(s, 'bored', 'too_easy', 'knows_it') && !usedOnce(s, 'hard_check'), (s) => ({ kind: 'hard_check', why: 'One harder one, and then we know which way to go.', how: `One demanding question on ${name(s)} without hints. Right: go on to something harder. Wrong: teach only what it showed.`, steps: ['check'] })],
   ['racing', (s) => !!s.sitting.signs.racing && !wantsThis(s) && !s.recent.some((m) => m.rule === 'racing'), () => ({ kind: 'ask_why', why: 'Those went very fast. Let us do one slowly.', how: 'No blame. Ask one question where they show their first step instead of picking an option. If they would rather do something else or stop, that is fine.', steps: ['try'] })],
+  ['still racing', (s) => !!s.sitting.signs.racing && !wantsThis(s) && !['racing', 'still racing'].includes(s.recent.at(-1)?.rule ?? '') && s.recent.some((m) => m.rule === 'racing') && !s.recent.some((m) => m.rule === 'still racing'), () => ({ kind: 'ask_one_question', why: 'Would you rather do something else, or stop here for now?', how: 'Ask just that, friendly, and wait. Their place is saved.' })],
   ['looks tired', (s) => !!s.sitting.signs.fading && s.learning && s.minutes !== 0 && !made(s, 'take_a_break'), (s) => takeBreak(s)],
   ['stuck too long', (s) => s.notYet >= 6 || (s.notYet >= 3 && usedTwice(s, 'worked_example')) || (!!s.last && s.last.result !== 'right' && !!s.sitting.signs.up_and_down && usedTwice(s, 'another_way')) || (!!s.last && !!s.sitting.signs.help_every_time && usedTwice(s, 'worked_example')), (s) => park(s)],
   ['same mistake again', (s) => !!s.last?.mistake && s.last.result !== 'right' && s.mine.filter((a) => same(a.mistake) === same(s.last!.mistake)).length >= 2 && !weakestBasic(s, s.focus) && !usedTwice(s, 'another_way'), (s) => ({
@@ -237,9 +246,9 @@ const RULES: Rule[] = [
   // "I don't know" is not a wrong answer to look into. Asking again only repeats what did not work.
   ['too hard', (s) => s.learning && noticed(s, 'too_hard', 'dont_know') && (!!s.focus || !made(s, 'park_it')), (s) => {
     const basic = weakestBasic(s, s.focus)
-    if (basic && !usedTwice(s, 'fix_basic', basic.id)) return { kind: 'fix_basic', idea: basic.id, why: `${name(s)} rests on ${basic.name}. We start there.`, how: `${situationHow(s, 'too_hard', 'dont_know')} Check ${basic.name} with one question and teach only that if needed.`, steps: ['check', 'explain', 'try'] }
-    if (!usedTwice(s, 'worked_example')) return { kind: 'worked_example', why: 'Smaller steps.', how: `${situationHow(s, 'too_hard', 'dont_know')} Work the smallest possible example, one line at a time.`, steps: ['example', 'try'], visuals: visualsFor(s) }
-    return usedTwice(s, 'another_way') ? park(s) : { kind: 'another_way', why: 'Let us come at it from a different side.', how: 'Two worked examples did not open it, so stop explaining it that way. Go in through something they know: a tiny real case, a picture or a story. Do the first step yourself and ask only what they notice.', steps: ['explain', 'try'], visuals: visualsFor(s) }
+    if (basic && !usedTwice(s, 'fix_basic', basic.id)) return fewer(s, { kind: 'fix_basic', idea: basic.id, why: `${name(s)} rests on ${basic.name}. We start there.`, how: `${situationHow(s, 'too_hard', 'dont_know')} Check ${basic.name} with one question and teach only that if needed.`, steps: ['check', 'explain', 'try'] })
+    if (!usedTwice(s, 'worked_example')) return fewer(s, { kind: 'worked_example', why: 'Smaller steps.', how: `${situationHow(s, 'too_hard', 'dont_know')} Work the smallest possible example, one line at a time.`, steps: ['example', 'try'], visuals: visualsFor(s) })
+    return usedTwice(s, 'another_way') ? park(s) : fewer(s, { kind: 'another_way', why: 'Let us come at it from a different side.', how: 'Two worked examples did not open it, so stop explaining it that way. Go in through something they know: a tiny real case, a picture or a story. Do the first step yourself and ask only what they notice.', steps: ['explain', 'try'], visuals: visualsFor(s) })
   }],
   ['up and down', (s) => !!s.last && !!s.sitting.signs.up_and_down, (s) => checkBasic(s, 'It works some of the time, so something under it may be shaky.') ?? ({ kind: 'another_way', why: 'Sometimes it works and sometimes it does not. Let us find what makes the difference.', how: 'Put one they got right next to one they missed and ask what is different between the two questions. Name the thing that decides it, then give a new one where that thing matters.', steps: ['explain', 'try'], visuals: visualsFor(s) })],
   ['guessing', (s) => noticed(s, 'guessing') || (!!s.last && s.last.hints >= 2 && s.last.result !== 'right') || s.wrongInRow >= 2 || s.notYet >= 3, (s) => ({ kind: 'worked_example', why: 'Let me do one, then you take the next.', how: 'Stop giving hints. Work one example in full with the reason for each line, then give a new problem of the same kind.', steps: ['example', 'try'], visuals: visualsFor(s) })],
@@ -262,12 +271,12 @@ const RULES: Rule[] = [
   ['says ok', (s) => s.learning && noticed(s, 'says_ok', 'overconfident') && !shown(s), (s) => ({ kind: 'practise', why: 'Show me with a quick one.', how: situationHow(s, 'says_ok', 'overconfident'), steps: ['predict'] })],
 
   // what was asked for
-  ['no map yet', (s) => ((!!s.reading && (s.hasMaterial || noticed(s, 'whole_subject'))) || s.intent === 'catchup' || s.intent === 'map' || rescue(s) || (s.learning && noticed(s, 'whole_subject'))) && !s.ideas.length, (s) => ({ kind: 'map', why: '', how: `${s.hasMaterial ? 'Read their files with read_material (the overview, then the key pages).' : 'Outline the subject from what you know, and check anything recent.'} Save the 5 to 15 ideas that matter with save_ideas, each with its kind and what it needs. Then call next_step again with the same course: it returns the order and what to leave out.`, visuals: [] })],
+  ['no map yet', (s) => ((!!s.reading && (s.hasMaterial || noticed(s, 'whole_subject'))) || s.intent === 'catchup' || s.intent === 'map' || rescue(s) || (s.learning && (noticed(s, 'whole_subject') || !!s.wholeCourse))) && !s.ideas.length, (s) => ({ kind: 'map', why: '', how: `${s.hasMaterial ? 'Read their files with read_material (the overview, then the key pages).' : 'Outline the subject from what you know, and check anything recent. Ask once, in one line, if they have a marked test or an old exam: the marks they lost say where to start. Go on without it if they do not.'} Save the 5 to 15 ideas that matter with save_ideas, each with its kind and what it needs. Then call next_step again with the same course: it returns the order and what to leave out.`, visuals: [] })],
   ['reading still open', (s) => !!s.bookmark && !s.justAnswered && (!!s.reading || s.intent === 'resume'), ({ bookmark: b }) => ({ kind: 'show', why: `You were on part ${b!.at} of ${b!.of} in "${b!.title}".`, how: `Open it again with show (what: "lesson", lesson: "${b!.lesson}"). It opens where they stopped. One line, no question.` })],
   ['read', (s) => !!s.reading && !s.justAnswered, (s) => {
     const { next, read, of } = s.reading!
     if (!next.length && of && !s.topic) return { kind: 'wrap_up', why: 'You have read all of it.', how: 'Say in two lines what it covered. Say plainly that they have read it and that you cannot tell yet what stuck. Offer a five-minute check, a cheat sheet, or to stop. They choose.' }
-    return { kind: 'read', why: of ? `You read, I keep the order. ${read ? `${read} of ${of} parts of the course are read.` : ''}`.trim() : 'You read, I keep the order.', how: `One lesson with purpose "read"${next.length ? ` on ${next.join(', then ')}` : ''}: first a part that says what this covers and about how long it takes, then one or two parts for each idea in that order, then a recap of what to remember. Each part has a title, 60 to 120 words in \`say\` and a visual or their own page where that says it better. Use the words, symbols and examples of their files. No question, on the board or in the chat, and nothing about their level. In the chat only one line: it is ready. When they are through, go on with the next ideas. Say once that reading does not show what stuck, and that a short check is there if they want it.`, steps: ['explain', 'example', 'recap'], visuals: visualsFor(s) }
+    return { kind: 'read', why: of ? `You read, I keep the order. ${read ? `${read} of ${of} parts of the course are read.` : ''}`.trim() : 'You read, I keep the order.', how: `One lesson with purpose "read"${next.length ? ` on ${next.join(', then ')}` : ''}: first a part that says what this covers and about how long it takes, then one or two parts for each idea in that order, then a recap of what to remember. Each part has a title, one point told in full in \`say\` and a visual or their own page where that says it better. Use the words, symbols and examples of their files. No question, on the board or in the chat, and nothing about their level. In the chat only one line: it is ready. When they are through, go on with the next ideas. Say once that reading does not show what stuck, and that a short check is there if they want it.`, steps: ['explain', 'example', 'recap'], visuals: visualsFor(s) }
   }],
   ['just explain', (s) => s.mode === 'quick' && !s.justAnswered && ['teach', 'brief', 'unclear'].includes(s.intent) && !(s.intent === 'brief' && (s.hasMaterial || !s.topic || noticed(s, 'whole_subject'))), (s) => ({
     kind: 'brief', why: '', how: `They asked in passing, so explain and do not examine. ${way(s)?.how ?? 'The point first, then the reason, then one concrete case.'} Ask nothing about their level, their goal or their course, and put no question on the board. ${made(s, 'brief') ? 'Offer nothing more unless they ask.' : 'At most one line at the end, once: they can also just read on about it, or learn it properly with practice.'}`, steps: ['explain'], visuals: visualsFor(s) })],
@@ -285,7 +294,7 @@ const RULES: Rule[] = [
     return { kind: 'review', idea: due[0]!.id, why: `Before we go on: do you still have ${due.map((i) => i.name).join(' and ')}?`, how: 'No guilt about the gap. One question on each without help. Right: continue where they stopped. Wrong: a short refresh, not the full lesson.', steps: due.map(() => 'check' as const) }
   }],
   // When their work is there, making them guess what we can already see only costs them time.
-  ['cause in their work', (s) => s.intent === 'unstick' && s.hasMaterial && !s.mine.length, (s) => ({ kind: 'correct_belief', why: '', how: 'Read what they sent and find the first line that goes wrong. If one cause explains it, say it straight away: the line, the reason, what happens because of it. Show it, then ask for a small new case. Only if two causes fit equally well, ask the one question that separates them.', steps: ['explain', 'try'], visuals: visualsFor(s) })],
+  ['cause in their work', (s) => s.intent === 'unstick' && s.hasMaterial && !s.mine.length, (s) => ({ kind: 'correct_belief', why: '', how: 'Read what they sent and find the first line that goes wrong. If one cause explains it, point at the line and ask one short question that lets them see it: put the answer back in, what do you get? Then give the reason and a small new case. If they asked why, are upset or have little time, give the reason straight away. If two causes fit equally well, ask the one question that separates them.', steps: ['explain', 'try'], visuals: visualsFor(s) })],
   // Asking for the cause twice in a row would leave them waiting.
   ['need the cause', (s) => s.intent === 'unstick' && !s.mine.length && s.recent.at(-1)?.kind !== 'ask_diagnostic', (s) => ({ kind: 'ask_diagnostic', why: 'First, where exactly does it stop making sense?', how: `Ask one question that ${weakestBasic(s, s.focus) ? `tests ${weakestBasic(s, s.focus)!.name}, which this rests on` : 'separates the likely causes'}.`, steps: ['try'] })],
 
@@ -312,24 +321,74 @@ const RULES: Rule[] = [
   ['shown alone, new case next', (s) => s.state.level === 'practised' && s.last?.newContext === false && minutesLeft(s) > 180 && !s.plan?.last && !usedTwice(s, 'new_context'), (s) => ({ kind: 'new_context', why: 'You can do it. Now somewhere it looks different.', how: `Use ${name(s)} in a situation they have not seen, without saying that it is the same idea. Set \`newContext: true\` on that question.`, steps: ['check'] })],
   ['nearly there', (s) => s.state.level === 'learning' && s.last?.result === 'right', (s) => ({ kind: 'practise', why: 'One more on your own.', how: 'A different question of a different type, no hints.', steps: ['check'], visuals: [] })],
   ['asked again', (s) => !!s.focus && !s.justAnswered && s.intent !== 'resume' && shown(s), (s) => ({ kind: 'hard_check', why: `You showed ${name(s)} before. Two quick ones to see if it is still there.`, how: 'Two questions without help. Right: offer something harder or the next idea. Wrong: refresh only what was missing.', steps: ['check', 'check'] })],
-  ['last day done', (s) => !!s.plan?.last && ['teach', 'resume', 'catchup', 'unclear'].includes(s.intent) && (!s.focus || shown(s)) && !nextIdea(s) && !made(s, 'park_it'), () => ({ kind: 'wrap_up', why: 'That is today done. Nothing new the day before.', how: 'Say what they can do alone, and which topics they have never shown, if any. Then they choose: a short quiz on what they know, a cheat sheet, one of the open topics, or sleep. Begin none of these before they pick.', steps: ['recap'] })],
+  ['last day done', (s) => !!s.plan?.last && ['teach', 'resume', 'catchup', 'unclear'].includes(s.intent) && (!s.focus || shown(s)) && !nextIdea(s) && !made(s, 'park_it'), () => ({ kind: 'wrap_up', why: 'That is today done. Nothing new the day before.', how: 'Say what they can do alone, and which topics they have never shown, if any, each with one question to take along. Then they choose: a short quiz on what they know, a cheat sheet, one of the open topics, or sleep. Begin none of these before they pick.', steps: ['recap'] })],
   ['only parked ideas left', (s) => s.ideas.length > 0 && (!s.focus || shown(s) || s.recent.some((m) => m.kind === 'park_it' && m.idea === s.focus!.id)) && !nextIdea(s) && planPath(s.ideas, s.attempts, s.now).path.length > 0, () => ({ kind: 'wrap_up', why: 'Good place to stop. One idea still needs work, and it comes back next time.', how: 'Say what they can do alone and name the idea that is still open, without disappointment. Offer to continue tomorrow, or a completely different way in now.', steps: ['recap'] })],
   ['nothing left', (s) => s.ideas.length > 0 && (!s.focus || shown(s)) && !nextIdea(s), () => ({ kind: 'wrap_up', why: 'That is everything on your path for now.', how: 'Say what they can now do alone, what comes back and when, and one useful next step. Then stop.', steps: ['recap'] })],
+  // They were offered a pause and want to go on. Once, that means something they know and not something new.
+  ['tired, nothing new', (s) => s.learning && !s.named && s.intent !== 'catchup' && made(s, 'take_a_break') && (s.focus ? shown(s) : true) && !s.recent.some((m) => m.rule === 'tired, nothing new') && !!easyOne(s), (s) => {
+    const easy = easyOne(s)!
+    return { kind: 'review', idea: easy.id, why: 'Then one more on something you already know.', how: `One easy question on ${easy.name}. Then offer to stop. Start something new only if they ask for it.`, steps: ['check'] }
+  }],
+  ['look back', (s) => !!s.focus && shown(s) && !!lookBack(s), (s) => {
+    const back = lookBack(s)!
+    return { kind: 'review', idea: back.id, why: `Quick one from before: ${back.name}.`, how: `One new question on ${back.name}, in another form and without help, before anything new starts. Right: go on to the next idea. Wrong: no drama, a short refresh, and it goes back on the path.`, steps: ['check'] }
+  }],
   ['next idea', (s) => !!s.focus && shown(s), (s) => {
     const next = nextIdea(s)!
     return { ...open({ ...s, focus: next }), idea: next.id, why: `You have ${name(s)}. Next is ${next.name}${next.importance.reasons[0] ? `, because ${next.importance.reasons[0]}` : ''}.` }
   }],
   ['lesson never started', (s) => !!s.unstarted, (s) => ({ kind: 'show', why: `Your lesson "${s.unstarted!.title}" is still waiting.`, how: `Open it again with show (what: "lesson", lesson: "${s.unstarted!.id}"). One line on what it is about, then let them start. No new lesson, unless they want something else.` })],
   ['where they stopped', (s) => s.intent === 'resume' && !s.justAnswered && s.mine.length > 0, (s) => ({ kind: 'practise', why: `Last time we were working on ${name(s)}. We pick it up there.`, how: 'Start with one question on it, not a recap. Right: go on. Wrong: fix only what was missing.', steps: ['try'], visuals: visualsFor(s) })],
+  ['rested before', (s) => !!s.tried?.length && !!s.focus && !s.justAnswered && !shown(s) && !s.recent.some((m) => m.rule === 'rested before'), (s) => anotherDoor(s)],
   ['basic first', (s) => s.intent === 'teach' && !!s.focus && !s.mine.length && s.level !== 'strong' && minutesLeft(s) >= 45 && !!basicFirst(s) && !s.recent.some((m) => m.kind === 'fix_basic' && m.idea === basicFirst(s)!.id), (s) => {
     const basic = basicFirst(s)!
     return { kind: 'fix_basic', idea: basic.id, then: s.focus!.id, why: `${name(s)} rests on ${basic.name}, so one quick question on that first.`, how: `If they asked something, answer it in a line or two first. Then one question on ${basic.name}. Right, or they say they know it: start ${name(s)} straight away. Wrong: teach only that, briefly.`, steps: ['check'], visuals: [] }
   }],
   ['start', () => true, (s) => {
     const first = s.focus ?? nextIdea(s)
+    if (first && s.tried?.length && !s.focus) return { ...anotherDoor({ ...s, focus: first }), idea: first.id }
     return first ? { ...open({ ...s, focus: first }), idea: first.id } : open(s)
   }],
 ]
+
+const DOORS: Partial<Record<MoveKind, string>> = { worked_example: 'worked examples', another_way: 'a story or a picture', fix_basic: 'going back to a basic', ask_diagnostic: 'asking for the cause', target_mistake: 'correcting the mistake', correct_belief: 'correcting the belief' }
+/** They come back to something that did not open last time. The same door would not open it now. */
+function anotherDoor(s: View): Draft {
+  const done = [...new Set(s.tried!.flatMap((k) => DOORS[k] ?? []))]
+  return { kind: 'another_way', why: `${name(s)} did not click last time, so we go in another way.`, how: `Do not start it like a new idea.${done.length ? ` Already tried: ${done.join(', ')}.` : ''} Ask in a line what they remember of it. Then take a way in that was not tried: a tiny real case with numbers, a picture they can move, or building it from the problem it solves.`, steps: ['explain', 'try'], visuals: visualsFor(s) }
+}
+/** Something shown earlier in this sitting, left alone for ten minutes with something else in between. One look back tells a lucky start from a real one. */
+function lookBack(s: View): Idea | undefined {
+  if (minutesLeft(s) < 20) return undefined
+  const ago = (a: Attempt) => (Date.parse(s.now) - Date.parse(a.at)) / 60_000
+  return s.ideas.find((i) => {
+    const mine = s.attempts.filter((a) => a.idea === i.id)
+    const last = mine.at(-1)
+    return !!last && i.id !== s.focus?.id && mine.every((a) => ago(a) < 180) && ago(last) >= 10 && stateOf(mine, s.now).level === 'practised' && !s.recent.some((m) => m.rule === 'look back' && m.idea === i.id)
+  })
+}
+/** Close to a test, everything they came for gets one question before anything gets its third. */
+function uncovered(s: View): Idea[] {
+  const left = s.deadline ? Date.parse(s.deadline) - Date.parse(s.now) : Infinity
+  if (s.intent !== 'catchup' && !(left > 0 && left <= 3 * 86_400_000)) return []
+  // The day before brings nothing new, unless they only started today.
+  if (s.plan?.last && s.attempts.some((a) => Date.parse(s.now) - Date.parse(a.at) > 12 * 3_600_000)) return []
+  const wait = waiting(s)
+  const holds = (id: string) => !s.ideas.some((i) => i.id === id) || stateOf(s.attempts.filter((a) => a.idea === id), s.now).level.startsWith('pr')
+  const minutes = minutesLeft(s)
+  // With no time left the whole path counts: these are the ones to take along.
+  return planPath(s.ideas, s.attempts, s.now, Number.isFinite(minutes) && minutes > 0 ? minutes : undefined).path.map((id) => s.ideas.find((i) => i.id === id)!)
+    .filter((i) => i.id !== s.focus?.id && !wait.has(i.id) && !s.attempts.some((a) => a.idea === i.id) && i.needs.every(holds))
+}
+const takeAlong = (s: View) => {
+  const left = uncovered(s).slice(0, 4)
+  return left.length ? ` They came for these too and never had a question on them: ${left.map((i) => i.name).join(', ')}. Write one question on each for them to take along, not only its name.` : ''
+}
+/** Something they can already do, for when nothing new should come. */
+const easyOne = (s: View) => s.ideas.find((i) => stateOf(s.attempts.filter((a) => a.idea === i.id), s.now).level.startsWith('pr'))
+const FEWER = 'Take away, do not add. Stay with the example that is there and say it again in half the words. No new example and no new question until they answer. If they have gone quiet, offer two choices: one line to keep for today, or one easy question.'
+/** The same move a second time, because they are still lost: less of it, not more. */
+const fewer = (s: View, draft: Draft): Draft => (s.recent.at(-1)?.rule === 'too hard' && s.recent.at(-1)?.kind === draft.kind ? { ...draft, how: FEWER, steps: [], visuals: [] } : draft)
 
 /** Something under this idea that was never shown, or was shown so long ago that it is due. */
 const basicFirst = (s: View): Idea | undefined => weakestBasic(s, s.focus) ?? dueIdeas(s).find((i) => s.focus?.needs.includes(i.id))

@@ -13,7 +13,7 @@ type Open = Lesson & { cards?: { id: string; from: string }[]; ideas: { id: stri
 /** One of their lessons. The id is only there on their own computer. */
 type Line = { id?: string; title: string; course: string; state: 'open' | 'teacher' | 'done'; answered: number; of: number; kept: boolean; sheet: boolean; read: boolean }
 type Fetched = { shelf?: Line[]; rev: number; lesson?: Open; done?: { question: string; result: Result; helped: boolean; answer?: string; confidence?: 1 | 2 | 3 }[] }
-type Answered = { mark: { result: Result }; level?: string; due?: string; trace?: Trace }
+type Answered = { /** Why the next thing comes next, when something new starts. */ next?: string; mark: { result: Result }; level?: string; due?: string; trace?: Trace }
 type Trace = { from: string; to: string; level: 'new' | 'learning' | 'practised' | 'proven' }
 
 /** Hebrew, Arabic, Persian and Urdu lessons are laid out from the right. */
@@ -185,6 +185,7 @@ function Walk({ lesson, card, known, setKnown, expectNews, big }: { lesson: Open
   const goesOn = !lesson.complete && !test && lesson.purpose !== 'read'
   const [begun, setBegun] = useState(false)
   const [played, setPlayed] = useState(false)
+  const [next, setNext] = useState<string>()
   // Coming back opens the first question that is still open.
   const [here, setHere] = useState(() => { if (lesson.purpose === 'read') return steps.find((s) => s.id === lesson.place)?.id ?? steps[0]?.id; const last = steps.findLastIndex((s) => !!s.question && !!known[s.question.id!]); const open = steps.findIndex((s) => !!s.question && !known[s.question.id!]); return last < 0 ? steps[0]?.id : steps[open >= 0 && open < last ? open : last + 1]?.id ?? (old || goesOn ? steps.at(-1)?.id : undefined) })
   // Kept by id, so a step the teacher adds earlier does not push the student off the one they are on.
@@ -212,7 +213,7 @@ function Walk({ lesson, card, known, setKnown, expectNews, big }: { lesson: Open
     const { result, ...sent } = t
     setUnsaved((n) => n + 1)
     setPlayed(true)
-    insist(() => call<Answered>('answer', { lesson: lesson.id, ...sent })).then((r) => { setUnsaved((n) => n - 1); if (r.trace) setTraces((all) => ({ ...all, [t.question]: r.trace! })) }, () => undefined)
+    insist(() => call<Answered>('answer', { lesson: lesson.id, ...sent })).then((r) => { setUnsaved((n) => n - 1); setNext(r.next); if (r.trace) setTraces((all) => ({ ...all, [t.question]: r.trace! })) }, () => undefined)
     if (own) {
       void say(`I answered "${lesson.title}" in my own words: ${String(t.response)}\n\n(ProfX lesson ${lesson.id}, question ${t.question})`).then((ok) => { if (!ok) setKnown((k) => ({ ...k, [t.question]: { ...k[t.question]!, unsent: true } })) })
       expectNews()
@@ -233,7 +234,7 @@ function Walk({ lesson, card, known, setKnown, expectNews, big }: { lesson: Open
         ? <StepView key={JSON.stringify(step)} step={step} lesson={lesson} known={known} closed={old} trace={step.question && traces[step.question.id!]} big={big} cue={cue && (!cue.step || cue.step === step.id) ? cue : undefined} onTry={(t) => save(t, step)}
             onOver={(q) => setKnown((k) => ({ ...k, [q]: { result: k[q]?.result ?? 'wrong', helped: true, ...k[q], over: true } }))} expectNews={expectNews}
             onNext={!old && goesOn && at === steps.length - 1} onContinue={single || ((old || goesOn) && at === steps.length - 1) ? undefined : () => { setSeen((s) => new Set(s).add(step.id!)); go(at + 1) }} />
-        : lesson.complete ? <End lesson={lesson} known={known} expectNews={expectNews} onGo={go} big={big} send={test && played && !unsaved} /> : <Message text="The next part is on its way." wait />}
+        : lesson.complete ? <End lesson={lesson} known={known} expectNews={expectNews} onGo={go} next={next} big={big} send={test && played && !unsaved} /> : <Message text="The next part is on its way." wait />}
       {steps.length > 1 && <Progress steps={steps} at={at} known={known} seen={seen} exam={lesson.purpose === 'exam'} onGo={go} />}
       {old && <p className="quiet-text">This is an earlier card. You can read it here. Answers go on the newest card below.</p>}
       {unsaved > 0 && <Unsaved count={unsaved} />}
@@ -425,7 +426,7 @@ function Progress({ steps, at, known, seen, exam, onGo }: { steps: Step[]; at: n
 }
 
 /** Says plainly what was shown and what was not, and hands over to the teacher. */
-function End({ lesson, known, expectNews, onGo, big, send }: { big: boolean; /** A test that was just finished and saved: its result goes into the chat by itself. */ send: boolean; lesson: Open; known: Record<string, Known>; expectNews: () => void; onGo: (i: number) => void }) {
+function End({ lesson, known, expectNews, onGo, next: reason, big, send }: { next: string | undefined; big: boolean; /** A test that was just finished and saved: its result goes into the chat by itself. */ send: boolean; lesson: Open; known: Record<string, Known>; expectNews: () => void; onGo: (i: number) => void }) {
   const [copy, setCopy] = useState<string>()
   // A first guess is there to wake up the topic. It is not counted.
   const asked = lesson.steps.filter((s) => s.question && s.kind !== 'predict')
@@ -459,6 +460,7 @@ function End({ lesson, known, expectNews, onGo, big, send }: { big: boolean; /**
       <Sure known={asked.flatMap((s) => { const k = known[s.question!.id!]; return k ? [k] : [] })} />
       {lesson.purpose === 'exam' && <ol className="review">{asked.map((s) => { const k = known[s.question!.id!]; return <li key={s.id}><Text>{s.question!.ask}</Text><p className="quiet-text">{k ? { right: 'Right', partly: 'Partly right', wrong: 'Wrong', ungraded: 'With your teacher' }[k.result] : 'Not answered'}</p>{k?.result !== 'right' && <Text className="truth-line">{s.question!.because}</Text>}</li> })}</ol>}
       {lesson.purpose !== 'exam' && <>{part('You can do this alone', alone)}{part('Comes back soon', again)}{part('Still open', open)}{part('With your teacher', sent)}</>}
+      {reason && !open.length && <p>{reason}</p>}
       {copy ? <p className="copy">Say this in the chat: {copy}</p> : ready ? <div className="foot"><Download lesson={lesson} /><p className="quiet-text" role="status">Your result is in the chat.</p></div> : <div className="foot">{back && !lesson.handedIn ? <><button className="quiet" onClick={() => next()}>What next?</button>{back}</> : <><Download lesson={lesson} /><button className="main" onClick={() => next()}>What next?</button></>}</div>}
       {big && <button className="main" onClick={() => void fullscreen(false)}>Back to the chat</button>}
     </article>

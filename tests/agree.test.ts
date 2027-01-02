@@ -74,9 +74,9 @@ describe('what the teacher notices changes the move', () => {
     expect((await s.next('teach', { idea: 'Top', noticed: ['overloaded'] })).kind).toBe('wrap_up')
     expect((await s.next('quiz', { noticed: ['overloaded'] })).kind).toBe('quiz')
   })
-  it('lost the thread gets the map, trouble with the form gets one exam question, each once', async () => {
+  it('lost the thread gets the same in fewer words, trouble with the form gets one exam question, each once', async () => {
     const s = await person()
-    for (const [what, kind] of [['lost_thread', 'map'], ['exam_form', 'practise']] as const) {
+    for (const [what, kind] of [['lost_thread', 'brief'], ['exam_form', 'practise']] as const) {
       const first = await s.next('teach', { idea: 'Top', noticed: [what] })
       expect(first.kind).toBe(kind)
       expect((await s.next('teach', { idea: 'Top', noticed: [what] })).rule).not.toBe(first.rule)

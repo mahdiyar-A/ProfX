@@ -47,7 +47,7 @@ export const SITUATIONS = {
   tired: { do: 'Believe them. Keep it to one short thing they already know, or save their place and stop.', never: 'Start a new idea.' },
   slip: { do: 'They know this and slipped. Point at the line and let them fix it.', never: 'Explain the idea again.' },
   overloaded: { do: 'Stop adding. Go back to one idea with fewer symbols, and tie together what they already have.', never: 'Introduce another term.' },
-  lost_thread: { do: 'Say in two lines what this is for, what they have so far and where it leads. Then go on.', never: 'Carry on as if they had not asked.' },
+  lost_thread: { do: 'Say it again in half the words, with the same example: what this is for and what they have so far. No new example and no new question. Then wait for their reply.', never: 'Carry on as if they had not asked.' },
   side_detail: { do: 'Answer the detail in two lines, offer to come back to it later, and return to what they are working on.', never: 'Open a lesson on the detail.' },
   exam_form: { do: 'They know the idea but lose marks on the form. Practise that: what the question asks for, how to lay out the answer, where the marks are.', never: 'Teach the idea again.' },
   whole_subject: { do: 'Start with the first idea on the map, not with an overview of everything.', never: 'Squeeze a whole subject into one lesson.' },

@@ -173,7 +173,8 @@ export function mergeIdeas(old: readonly Idea[], incoming: readonly IdeaInput[],
   for (const input of incoming) {
     const keys = [input.name, ...input.also].map(keyOf).filter(Boolean)
     if (!keys.length) continue
-    const id = keys.map((k) => names.get(k)).find((x) => x) ?? keys[0]!
+    // Two ideas can share a short second name, such as LS for least squares and linear systems. That alone does not make them one.
+    const id = names.get(keys[0]!) ?? keys.slice(1).map((k) => [k, names.get(k)] as const).find(([k, x]) => x && (k.length > 4 || keyOf(ideas.get(x)!.name) === k))?.[1] ?? keys[0]!
     const quotes: Source[] = []
     for (const q of input.quotes) {
       const found = checkQuote(q, files, relayed)

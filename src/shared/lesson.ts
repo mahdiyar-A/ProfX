@@ -187,6 +187,7 @@ export const Step = z.object({
   lines: z.array(z.object({ text: z.string().trim().min(1).max(400), why: z.string().max(300).optional() })).max(10).default([]).describe('Worked example, one line at a time'),
   visual: Visual.optional(),
   question: Question.optional(),
+  way: z.enum(['worked example', 'picture', 'real case', 'story', 'formula first', 'contrast']).optional().catch(undefined).describe('How this step explains it'),
   rescue: Rescue.optional().describe('Shown when the student is stuck here: another way to see it, then an easier question'),
   sources: z.array(Source).max(4).default([]),
 })

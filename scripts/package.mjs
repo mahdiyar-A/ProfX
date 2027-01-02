@@ -26,6 +26,9 @@ const home = mkdtempSync(join(tmpdir(), 'profx-package-'))
 const answer = execFileSync('node', ['plugin/server/profx.js', '--stdio'], { input: `${JSON.stringify(hello)}\n`, env: { ...process.env, PROFX_HOME: home }, timeout: 20_000, encoding: 'utf8' })
 if (!answer.includes('"serverInfo"')) throw new Error('The packaged server did not answer.')
 
+// The line at the start of a chat runs everywhere, so with nothing saved it has to be silent.
+if (execFileSync('node', ['plugin/server/profx.js', '--hello'], { env: { ...process.env, PROFX_HOME: home }, timeout: 20_000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })) throw new Error('The start line is not silent for a new student.')
+
 const about = JSON.parse(readFileSync('plugin/.claude-plugin/plugin.json', 'utf8'))
 rmSync('release', { recursive: true, force: true })
 mkdirSync('release', { recursive: true })
@@ -41,7 +44,7 @@ writeFileSync('release/profx.mcpb', zipSync({ 'manifest.json': Buffer.from(json(
 
 const url = process.argv[2]
 if (url) {
-  const hosted = Object.fromEntries(Object.entries(pack('plugin', { '.mcp.json': json({ mcpServers: { profx: { type: 'http', url } } }) })).filter(([name]) => !name.startsWith('server/')))
+  const hosted = Object.fromEntries(Object.entries(pack('plugin', { '.mcp.json': json({ mcpServers: { profx: { type: 'http', url } } }) })).filter(([name]) => !name.startsWith('server/') && !name.startsWith('hooks/')))
   writeFileSync('release/profx-plugin-hosted.zip', zipSync(hosted))
 }
 console.log(readdirSync('release').map((f) => `release/${f}`).join('\n'))

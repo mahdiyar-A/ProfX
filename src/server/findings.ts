@@ -97,6 +97,12 @@ export function daysTo(deadline: string, now: string): number {
   return day(deadline) - day(now)
 }
 
+/** Everything an idea rests on, all the way down. */
+function under(ideas: readonly Idea[], id: string, seen = new Set<string>()): Set<string> {
+  for (const need of ideas.find((i) => i.id === id)?.needs ?? []) if (!seen.has(need)) under(ideas, need, seen.add(need))
+  return seen
+}
+
 /** Ideas for today's sitting: one or two that are due, then the next ones. The last day brings nothing new. */
 export function planToday(ideas: readonly Idea[], attempts: readonly Attempt[], now: string, days: number, minutes?: number): string[] {
   if (days < 1 || days > 21) return []
@@ -115,17 +121,23 @@ export function planToday(ideas: readonly Idea[], attempts: readonly Attempt[], 
     return some.length ? some.slice(0, Math.max(3, Math.min(6, again.length))) : whole.path.slice(0, 3)
   }
   const first = due.slice(0, 2)
-  const next = fit(ideas.filter((i) => !due.includes(i)), Math.max(1, time - planPath(first, attempts, now).minutes))
+  const open = ideas.filter((i) => !due.includes(i))
+  const room = Math.max(1, time - planPath(first, attempts, now).minutes)
+  // What is worth most is on its way from the first day, also when all of it does not fit in one.
+  const top = open.filter((i) => !shown(i)).sort((a, b) => b.importance.score - a.importance.score)[0]
+  const toTop = top ? planPath(ideas, attempts, now).path.filter((id) => id === top.id || under(ideas, top.id).has(id)) : []
+  const rest = fit(open, room)
+  const next = top && !rest.slice(0, 6 - first.length).includes(top.id) ? [...new Set([...toTop, ...rest])] : rest
   return (next.length ? [...first.map((i) => i.id), ...next] : fit(due)).slice(0, 6)
 }
 
 /** What is most worth its space on a cheat sheet. What they can already do counts half, unless a mistake keeps coming back. */
-export function forSheet(ideas: readonly Idea[], attempts: readonly Attempt[], now: string, limit = 15): { name: string; solid: boolean; missed: boolean; neededBy: string[] }[] {
+export function forSheet(ideas: readonly Idea[], attempts: readonly Attempt[], now: string, limit = 15, purpose: 'take_in' | 'review' | 'learn' = 'review'): { name: string; solid: boolean; missed: boolean; neededBy: string[] }[] {
   const repeated = new Set(patterns(attempts).filter((p) => p.times > 1).flatMap((p) => p.ideas))
   const all = ideas.map((idea) => {
     const missed = repeated.has(idea.id) || !['right', undefined].includes(attempts.findLast((a) => a.idea === idea.id)?.result)
     const solid = !missed && stateOf(attempts.filter((a) => a.idea === idea.id), now).level.startsWith('pr')
-    return { idea, solid, missed, worth: idea.importance.score * (solid ? 0.5 : 1) }
+    return { idea, solid, missed, worth: purpose === 'take_in' ? idea.importance.score + (idea.kind === 'formula' || idea.kind === 'fact' ? 1 : 0) : idea.importance.score * (solid ? 0.5 : 1) }
   }).sort((a, b) => b.worth - a.worth || Number(a.solid) - Number(b.solid))
   // What they still get wrong always has a place, however small the idea is.
   const on = new Set([...all].sort((a, b) => Number(b.missed) - Number(a.missed)).slice(0, limit).map((x) => x.idea))

@@ -10,18 +10,26 @@ import { digest, fold, guessRole, type Digest } from './digest.ts'
 import { daysTo, examLines, forSheet, isAbout, planToday, strength, withFindings, type Finding, type FindingInput, type Findings } from './findings.ts'
 import { checkQuote, IdeaInput, keyOf, mergeIdeas, type Idea } from './ideas.ts'
 import { Conflict, type Doc, type Kind, type Store } from './store.ts'
-import { alone, calibration, falseConfidence, patterns, stateOf, studyHabits, type Attempt, type IdeaState } from './student.ts'
+import { alone, bestWay, calibration, falseConfidence, patterns, stateOf, studyHabits, type Attempt, type IdeaState } from './student.ts'
 import { repair } from './guide.ts'
 import type { Kind as IdeaKind, SituationName } from './teaching.ts'
 
 export type Profile = { goal?: string; language?: string; level?: Situation['level']; /** How they want this course: just explained, to read, or to learn with questions. */ mode?: Mode; likes?: string; access?: string[] }
 /** Time runs per course: `until` is when this sitting ends, `deadline` is the test. */
 type Times = Record<string, { until?: string; deadline?: string }>
-type Student = { seen: string; /** Ideas they read to the end, kept also when the lesson itself is not. */ read?: string[]; profile: Profile; recent: (Situation['recent'][number] & { /** Came with a mark, and the idea that was marked. */ marked?: string; at: string; after?: string; said?: IdeaKind; mode?: Mode })[]; current?: string; times?: Times; /** Said for one course, so it does not colour the others. '' is what they said without naming one. */ facts?: Record<string, Pick<Profile, 'goal' | 'level' | 'mode'> & { at: string }> }
+type Student = { seen: string; /** Ideas they read to the end, kept also when the lesson itself is not. */ read?: string[]; profile: Profile; recent: (Situation['recent'][number] & { /** Came with a mark, and the idea that was marked. */ marked?: string; at: string; after?: string; said?: IdeaKind; mode?: Mode })[]; current?: string; /** Ways that did not open an idea before it was put aside. */ tried?: Record<string, MoveKind[]>; times?: Times; /** Said for one course, so it does not colour the others. '' is what they said without naming one. */ facts?: Record<string, Pick<Profile, 'goal' | 'level' | 'mode'> & { at: string }> }
 /** Said at most once in a sitting, however long it gets. */
 const ONCE: MoveKind[] = ['park_it', 'take_a_break', 'zoom_out']
+const ONCE_RULES = ['time is up', 'racing', 'still racing', 'look back', 'tired, nothing new']
+/** The last way this idea was explained before the question came. */
+const wayTo = (lesson: Lesson, step: Step) => {
+  const way = lesson.steps.slice(0, lesson.steps.findIndex((s) => s.id === step.id) + 1).findLast((s) => s.way && s.idea === step.idea)?.way
+  return way ? { way } : {}
+}
 /** Moves older than this belong to another sitting. */
 const SITTING = 6 * 3_600_000
+/** Its own name first. A short second name may also be the real name of another idea. */
+const byName = (ideas: readonly Idea[], key: string) => ideas.find((i) => i.id === key || keyOf(i.name) === key) ?? ideas.find((i) => i.also.some((n) => keyOf(n) === key))
 export type SavedLesson = Lesson & {
   course?: string
   ideas: { id: string; name: string }[]
@@ -185,6 +193,33 @@ export class Room {
     return { ...person, ...said }
   }
   /** What belongs to the person and what shows only in this course, read from their answers each time. */
+  /** The way of explaining that worked best for this student, for this kind of idea. */
+  async bestWay(kind: IdeaKind) {
+    const [attempts, ideas] = await Promise.all([this.attempts(), this.ideas()])
+    const alike = new Set(ideas.filter((i) => i.kind === kind).map((i) => i.id))
+    return bestWay(attempts.filter((a) => alike.has(a.idea)))
+  }
+  /** Ideas on the map that a new question uses by name, although nothing explained them yet. Only the map is checked, so ordinary words never come up. */
+  async unexplained(lesson: SavedLesson): Promise<{ step: number; names: string[] }[]> {
+    const from = Math.max(0, lesson.steps.findIndex((s) => s.id === lesson.cards?.at(-1)?.from))
+    const seen = new Set((await this.attempts()).map((a) => a.idea))
+    const fresh = (await this.ideas(lesson.course)).filter((i) => !seen.has(i.id) && keyOf(i.name).length > 3)
+    const has = (text: string, i: Idea) => `-${keyOf(text)}-`.includes(`-${keyOf(i.name)}-`)
+    return lesson.steps.flatMap((s, at) => {
+      if (at < from || !s.question) return []
+      const before = [...lesson.steps.slice(0, at).map((x) => JSON.stringify([x.title, x.say, x.lines, x.question?.because])), s.title ?? '', s.say, JSON.stringify(s.lines)].join(' ')
+      const names = fresh.filter((i) => has(s.question!.ask, i) && !has(before, i)).map((i) => i.name)
+      return names.length ? [{ step: at + 1, names }] : []
+    })
+  }
+  /** One line for the start of a new chat: where they stopped, when that was not long ago. */
+  async lastTime(): Promise<string | undefined> {
+    const last = (await this.lessonLines())[0]
+    const at = Math.max(Date.parse(last?.at ?? ''), ...(await this.attempts()).filter((a) => a.lesson === last?.id).map((a) => Date.parse(a.at)))
+    const days = Math.floor((Date.parse(this.now()) - at) / 86_400_000)
+    if (!last || !(days < 14)) return undefined
+    return `ProfX: this student's last lesson was "${last.title}" in ${last.course}, ${days ? `${days} day${days === 1 ? '' : 's'} ago` : 'today'}, ${last.state === 'done' ? 'finished' : `${last.answered} of ${last.of} done`}. If they greet you or want to study, open with that in one line and offer to go on: call next_step with intent resume. If they came for something else, do not mention it.`
+  }
   async habits(course?: string) {
     const [attempts, ideas] = await Promise.all([this.attempts(), this.ideas()])
     const courses = new Map(ideas.map((i) => [i.id, i.courses]))
@@ -413,8 +448,8 @@ export class Room {
   }
 
   /** What is most worth its space on a cheat sheet. */
-  async sheet(course?: string) {
-    return forSheet(await this.weighed(course), await this.attempts(), this.now())
+  async sheet(course?: string, purpose?: 'take_in' | 'review' | 'learn') {
+    return forSheet(await this.weighed(course), await this.attempts(), this.now(), purpose === 'take_in' ? 30 : 15, purpose)
   }
 
   /** Files no idea on the map points at, so a plan never looks complete when it is not. */
@@ -439,16 +474,15 @@ export class Room {
     const recent = student.recent.filter((m) => Date.parse(m.at) > Date.parse(this.now()) - SITTING)
     const after = `${attempts.length}:${attempts.at(-1)?.id ?? ''}`
     // The mark already brought a move. Asked again about the same answer, it must come out the same.
-    const twice = recent.at(-1)?.after === after && !ask.noticed?.length && ['teach', 'resume', 'unclear', 'quiz', 'exam'].includes(ask.intent) ? recent.at(-1)!.marked : undefined
+    const twice = recent.at(-1)?.after === after && !ask.noticed?.some((n) => n !== 'check_my_work') && ['teach', 'resume', 'unclear', 'quiz', 'exam'].includes(ask.intent) ? recent.at(-1)!.marked : undefined
     if (twice) recent.pop()
     // The answer that was marked says what this is about, unless it is one of the answers in this lesson.
     const on = (!said || attempts.at(-1)?.lesson !== said.id) && (ask.marked ?? (twice && (!(ask.idea ?? ask.topic) || keyOf((ask.idea ?? ask.topic)!) === twice) ? twice : undefined))
     const wanted = on || (ask.idea ?? ask.topic)
     const key = wanted ? keyOf(wanted) : ''
     const mine = ask.course ? every.filter((i) => i.courses.includes(ask.course!)) : every
-    const named = (i: Idea) => i.id === key || [i.name, ...i.also].some((n) => keyOf(n) === key)
     // What they showed in one course still counts when another course needs it.
-    const asked = key ? (mine.find(named) ?? every.find(named)) : undefined
+    const asked = key ? (byName(mine, key) ?? byName(every, key)) : undefined
     const all = asked && !mine.includes(asked) ? [...mine, asked] : mine
     // Without a course name, the lesson says which course this is. Another course only when they ask for something in it.
     const here = said && (!asked || asked.courses.includes(said.course ?? '')) ? all.filter((i) => i.courses.includes(said.course ?? '')) : []
@@ -487,7 +521,7 @@ export class Room {
     // Coming back is about what is saved, whatever words they use for it.
     const whole = ask.intent === 'resume' || !!ask.course && ['catchup', 'exam', 'map', 'resume', 'cheatsheet'].includes(ask.intent)
     const about = wanted && !whole && !asked && !focus && keyOf(wanted) !== keyOf(ask.course ?? '') && !files.some((f) => keyOf(f.course) === key || keyOf(f.name.replace(/\.[^.]+$/, '')) === key) ? [] : ideas
-    const noticed = [...new Set([...(ask.noticed ?? []), ...((student.profile.access ?? []) as SituationName[])])]
+    const noticed = [...new Set([...(twice ? [] : ask.noticed ?? []), ...((student.profile.access ?? []) as SituationName[])])]
     // Going on without naming anything: what is still open comes first. Coming back, they choose which one.
     const going = !said && !wanted && !ask.noticed?.length && !ask.hasMaterial
     const opened = going && ask.intent === 'resume' ? await this.unfinished(course) : []
@@ -513,6 +547,9 @@ export class Room {
     // What they bring themselves comes before the plan.
     const days = times.deadline && !ask.hasMaterial ? daysTo(times.deadline, this.now()) : 0
     const today = days ? planToday(about, attempts, this.now(), days, times.minutes) : []
+    const next = focus?.id ?? nextIdea({ ideas: about, attempts, now: this.now(), recent, ...times, ...(today.length && { plan: { today, last: days === 1 } }) })?.id
+    const tried = next && !parked.has(next) ? student.tried?.[next] : undefined
+    const wholeCourse = ask.intent === 'teach' && !!ask.course && !!ask.topic && keyOf(ask.topic) === keyOf(ask.course)
     const move = decide({
       now: this.now(), intent: ask.intent, noticed, graded: ask.graded ?? 'unknown', hasMaterial: !!ask.hasMaterial || own.length > 0, attached: !!ask.hasMaterial,
       ideas: about, attempts, recent, quiet: !!ask.peek || (isTest && !finished),
@@ -522,14 +559,15 @@ export class Room {
       mode, ...(bookmark && { bookmark: { lesson: bookmark.id, title: bookmark.title, at: bookmark.answered + 1, of: bookmark.of } }),
       ...(reads && { reading: { next: (asked ? [asked.id] : ahead).slice(0, Math.max(1, Math.min(6, Math.floor(minutesLeft({ ...times, now: this.now() }) / 8)))).map((id) => about.find((i) => i.id === id)?.name ?? id), read: about.filter((i) => was.has(i.id)).length, of: about.length } }),
       ...(choose && { choose }), ...(skipped && { skipped }), ...(unstarted && { unstarted: { id: last.id, title: last.title } }), ...(today.length && { plan: { today, last: days === 1 } }), ...times,
-      ...(focus && { focus }), ...(ask.topic && { topic: ask.topic }), ...(ask.kind && { kind: ask.kind }),
+      ...(tried && { tried }), ...(wholeCourse && { wholeCourse }), ...(focus && { focus }), ...(ask.topic && { topic: ask.topic }), ...(ask.kind && { kind: ask.kind }),
     })
     // Asking twice after the same answer gives one move.
     const before = recent.at(-1)
     // Saying "I don't know" again is news, although no answer was saved.
     if (!ask.peek && !(attempts.length && !lost && before?.kind === move.kind && before.idea === move.idea && before.after === after)) await this.change<Student>('student', this.owner, (s) => {
       const moves = [...(twice ? s.recent.slice(0, -1) : s.recent), { ...((ask.marked || on) && { marked: ask.marked || on || undefined }), at: this.now(), after, kind: move.kind as MoveKind, rule: move.rule, ...(move.idea && { idea: move.idea }), ...(move.then && { then: move.then }), ...(ask.kind && { said: ask.kind }), mode }]
-      return { ...s, recent: moves.filter((m, i) => i >= moves.length - 12 || (ONCE.includes(m.kind) && Date.parse(m.at) > Date.parse(this.now()) - SITTING)) }
+      const ways = move.kind === 'park_it' && move.idea ? [...new Set([...(s.tried?.[move.idea] ?? []), ...moves.flatMap((m) => (m.idea === move.idea && m.kind !== 'park_it' ? [m.kind] : []))])] : undefined
+      return { ...s, ...(ways && { tried: { ...s.tried, [move.idea!]: ways } }), recent: moves.filter((m, i) => i >= moves.length - 12 || ((ONCE.includes(m.kind) || ONCE_RULES.includes(m.rule ?? '')) && Date.parse(m.at) > Date.parse(this.now()) - SITTING)) }
     })
     if (move.kind === 'debrief' && said && !quizzed?.waiting) await this.change<SavedLesson>('lesson', said.id, (l) => ({ ...l, debriefed: true }))
     return move
@@ -541,7 +579,8 @@ export class Room {
     if (ask.minutes === undefined && !ask.deadline && !access.length) return this.student()
     const time = { ...(ask.minutes !== undefined && { until: new Date(Date.parse(this.now()) + ask.minutes * 60_000).toISOString() }), ...(ask.deadline && { deadline: ask.deadline, ...(ask.minutes === undefined && { until: undefined }) }) }
     return this.change<Student>('student', this.owner, (s) => ({
-      ...s, times: { ...s.times, [course]: { ...s.times?.[course], ...time } },
+      // A new time limit may end again.
+      ...s, ...(ask.minutes !== undefined && { recent: s.recent.filter((m) => m.rule !== 'time is up') }), times: { ...s.times, [course]: { ...s.times?.[course], ...time } },
       ...(access.length && { profile: { ...s.profile, access: [...new Set([...(s.profile.access ?? []), ...access])] } }),
     }))
   }
@@ -820,7 +859,7 @@ export class Room {
     }
     const mark = score(question, input.response)
     if (mark.result === 'ungraded') return { mark }
-    if (!(await this.saidBefore(lessonId, input.question, mark.result, JSON.stringify(input.response).slice(0, 300), true))) await this.record({ id: input.attempt, lesson: lessonId, question: input.question, idea: question.idea!, result: mark.result, ...(step.visual && { visual: step.visual.type }), hints: Math.max(input.hints, lesson.hinted?.[input.question] ?? 0), helped: input.helped || before || step.rescue?.question?.id === input.question, newContext: question.newContext, guessable: guessable(question.answer), answer: JSON.stringify(input.response).slice(0, 300), ...(mark.mistake && { mistake: mark.mistake }), ...(input.confidence && { confidence: input.confidence }), ...(input.seconds !== undefined && { seconds: input.seconds }) })
+    if (!(await this.saidBefore(lessonId, input.question, mark.result, JSON.stringify(input.response).slice(0, 300), true))) await this.record({ id: input.attempt, lesson: lessonId, question: input.question, idea: question.idea!, result: mark.result, ...(step.visual && { visual: step.visual.type }), ...wayTo(lesson, step), hints: Math.max(input.hints, lesson.hinted?.[input.question] ?? 0), helped: input.helped || before || step.rescue?.question?.id === input.question, newContext: question.newContext, guessable: guessable(question.answer), answer: JSON.stringify(input.response).slice(0, 300), ...(mark.mistake && { mistake: mark.mistake }), ...(input.confidence && { confidence: input.confidence }), ...(input.seconds !== undefined && { seconds: input.seconds }) })
     // The screen shows no moves, so this one is not made until the teacher asks.
     const after = await this.after(question.idea!, { intent: 'teach', peek: true, ...(lesson.course && { course: lesson.course }) })
     return { mark, ...after, ...(after.move.kind === 'fix_basic' && lesson.purpose !== 'exam' && { trace: await this.trace(question.idea!, after.move.idea!) }) }
@@ -883,7 +922,7 @@ export class Room {
     const id = createHash('sha256').update(`${lessonId}:${questionId}:${this.now().slice(0, 10)}:${text}`).digest('hex').slice(0, 24)
     // A second try comes after the first was discussed.
     const second = lesson.handedIn || (await this.attempts()).some((a) => a.id !== id && a.lesson === lessonId && a.question === questionId && Date.parse(this.now()) - Date.parse(a.at) < SITTING)
-    if (own || !(await this.saidBefore(lessonId, questionId, result, given, false))) await this.record({ id, typed: true, lesson: lessonId, question: questionId, idea: question.idea!, result, ...(step.visual && { visual: step.visual.type }), hints: waiting?.hints ?? lesson.hinted?.[questionId] ?? 0, helped: waiting?.helped ?? second, newContext: question.newContext, guessable: guessable(question.answer), ...(own ? { answer: text.slice(0, 1500) } : mark.result !== 'ungraded' && given && { answer: given }), ...(mistake && { mistake }), ...(waiting?.confidence && { confidence: waiting.confidence }) }, true)
+    if (own || !(await this.saidBefore(lessonId, questionId, result, given, false))) await this.record({ id, typed: true, lesson: lessonId, question: questionId, idea: question.idea!, result, ...(step.visual && { visual: step.visual.type }), ...wayTo(lesson, step), hints: waiting?.hints ?? lesson.hinted?.[questionId] ?? 0, helped: waiting?.helped ?? second, newContext: question.newContext, guessable: guessable(question.answer), ...(own ? { answer: text.slice(0, 1500) } : mark.result !== 'ungraded' && given && { answer: given }), ...(mistake && { mistake }), ...(waiting?.confidence && { confidence: waiting.confidence }) }, true)
     if (waiting) await this.change<SavedLesson>('lesson', lessonId, (l) => ({ ...l, waiting: l.waiting.filter((w) => w.question !== questionId) }))
     return { result, missing: own ? points.filter((_, i) => !covered[i]) : [], ...(await this.after(question.idea!, { intent: !lesson.debriefed && (lesson.purpose === 'quiz' || lesson.purpose === 'exam') ? lesson.purpose : 'teach', lesson: lessonId, ...(lesson.course && { course: lesson.course }) })) }
   }
@@ -893,11 +932,11 @@ export class Room {
     const course = lessonId ? (await this.lesson(lessonId)).lesson.course : undefined
     const key = keyOf(input.idea)
     const ideas = await this.ideas()
-    const idea = ideas.find((i) => i.id === key || [i.name, ...i.also].some((n) => keyOf(n) === key))
+    const idea = byName(ideas, key)
     if (!idea) throw new Problem(`There is no saved idea "${input.idea}". ${ideas.length ? `Saved: ${ideas.slice(0, 20).map((i) => i.name).join(', ')}.` : ''} Add it with save_ideas, then record this again.`)
     const hits = input.covered.filter(Boolean).length
     const result = hits === input.covered.length ? 'right' : hits ? 'partly' : 'wrong'
-    const id = createHash('sha256').update(`${lessonId ?? 'chat'}:${idea.id}:${this.now().slice(0, 10)}:${input.answer}`).digest('hex').slice(0, 24)
+    const id = createHash('sha256').update(`${lessonId ?? 'chat'}:${idea.id}:${this.now().slice(0, 10)}:${input.asked}:${input.answer}`).digest('hex').slice(0, 24)
     await this.record({ id, lesson: lessonId ?? `chat-${this.now().slice(0, 10)}`, question: input.asked.slice(0, 160), idea: idea.id, result, hints: 0, helped: !input.alone, newContext: false, guessable: false, ...(input.mistake && result !== 'right' && { mistake: input.mistake }) }, true)
     return { result, missing: [], ...(await this.after(idea.id, { intent: 'teach', ...(lessonId && { lesson: lessonId }), ...(course && { course }) })) }
   }

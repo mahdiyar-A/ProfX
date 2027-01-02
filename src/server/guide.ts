@@ -53,9 +53,10 @@ export const ANSWERS: Record<Answer['type'], { use: string; example: object }> =
 
 export const QUESTION = { ask: 'What happens to the window after a loss?', answer: ANSWERS.choice.example, hints: ['Think about what a loss tells the sender'], because: 'A loss is read as a sign that the network is full.', newContext: false }
 
-export const STEPS = `Each step: {kind, say, idea?, title?, visual?, question?, lines?, rescue?, sources?, from?}
+export const STEPS = `Each step: {kind, say, idea?, title?, visual?, question?, lines?, way?, rescue?, sources?, from?}
 - say: what the teacher says, 1 to 3 short sentences. Math in $...$. **bold** for key terms.
 - explain, predict, example (lines: [{text, why}]), try (hints allowed), check (no help), teachback, recap.
+- way, on a step that explains: "worked example", "picture", "real case", "story", "formula first" or "contrast".
 - predict, try, check and teachback need a question, or a visual with a guess or goal. A question always has ask, answer and because. The screen shuffles options and asks how sure they are.
 - rescue: {say, visual?, question?}: another way in, shown only when they are stuck. Add one to the hardest step.
 - sources: [{file, page, text}] with exact words from read_material. Never make one up.

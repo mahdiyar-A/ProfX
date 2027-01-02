@@ -19,6 +19,8 @@ export type Attempt = {
   answer?: string
   /** Typed in the chat instead of on the card. */
   typed?: true
+  /** How the idea was explained before this question, such as with a worked example. */
+  way?: string
   /** What the idea was shown with, such as a graph or traced code. */
   visual?: string
   /** From seeing the question to answering it, when the screen knows. */
@@ -32,6 +34,16 @@ const DAY = 86_400_000
 const GAPS = [1, 3, 7, 14, 30, 60]
 /** A night's sleep apart, without punishing someone who studies at 11 pm and again at 8 pm. */
 const LATER_DAY = 0.75 * DAY
+
+/** Which way of explaining this kind of idea was followed by a right answer alone clearly more often than the others. Worked out again each time, so it goes when it no longer holds. */
+export function bestWay(attempts: readonly Attempt[]): { way: string; right: number; of: number; others: { right: number; of: number } } | undefined {
+  const first = [...new Map([...attempts].reverse().map((a) => [`${a.lesson}:${a.question}`, a])).values()].filter((a) => a.way)
+  const count = (list: Attempt[]) => ({ right: list.filter((a) => a.result === 'right' && alone(a) && a.confidence !== 1).length, of: list.length })
+  return [...new Set(first.map((a) => a.way!))]
+    .map((way) => ({ way, ...count(first.filter((a) => a.way === way)), others: count(first.filter((a) => a.way !== way)) }))
+    .filter((x) => x.of >= 5 && x.others.of >= 5 && x.right / x.of - x.others.right / x.others.of >= 0.25)
+    .sort((a, b) => b.right / b.of - a.right / a.of)[0]
+}
 
 /** Nobody reads a question and its options faster than this, in seconds. */
 export const TOO_FAST = 4
