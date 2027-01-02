@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
@@ -36,6 +37,13 @@ describe('over a real connection', () => {
     expect(tools.filter((t) => !hidden(t)).map((t) => t.name).sort()).toEqual(['add_files', 'add_text', 'change_lesson', 'grade_answer', 'next_step', 'read_material', 'save_findings', 'save_ideas', 'save_note', 'show', 'teach'])
     expect(tools.filter(hidden)).toHaveLength(10)
     expect(JSON.stringify(tools.filter((t) => !hidden(t))).length).toBeLessThan(32_000)
+  })
+  it('says its real version, and what Claude has to know about listening and recordings', async () => {
+    expect(client.getServerVersion()?.version).toBe(JSON.parse(readFileSync('package.json', 'utf8')).version)
+    expect(readFileSync('src/screen/host.ts', 'utf8')).toContain(`version: '${client.getServerVersion()?.version}'`)
+    expect(client.getInstructions()).toContain('speaker button')
+    const student = codeIn((await call('next_step', { intent: 'teach', topic: 'nets' })).text)
+    expect((await call('add_files', { student, course: 'Nets' })).text).toContain('does not take recordings')
   })
   it('a lesson link alone cannot remove or hand in a lesson', async () => {
     const opened = await call('teach', { student: codeIn((await call('next_step', { intent: 'quiz', topic: 'x' })).text), title: 'Q', course: 'C', purpose: 'quiz', ideas: ['X'], complete: true, steps: [{ kind: 'check', say: 'q', question: choice('Why?') }] })

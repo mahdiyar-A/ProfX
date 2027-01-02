@@ -50,7 +50,7 @@ export async function openPaths(paths: string[]): Promise<{ files: ReadFile[]; n
   const found: string[] = []
   for (const path of paths) {
     const real = await allowed(path)
-    if (!real) notes.push(`"${path}" could not be opened. It must exist and be inside your home folder.`)
+    if (!real) notes.push(`"${path}" could not be opened. It must exist, in a normal folder of their own such as Downloads or Documents, not a system or hidden one. Ask where it is, or ask them to move it there.`)
     else await collect(real, found).catch(() => notes.push(`"${path}" could not be read.`))
   }
   const list = [...new Set(found)]

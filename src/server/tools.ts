@@ -41,6 +41,7 @@ When someone wants to learn, understand, practise, revise or get unstuck, call n
 - "Explain this" is brief: explain and do not test. "Teach me", a course or an exam is real study, with questions. "Let me read" means no questions. What they say always wins, and they can switch at any moment.
 - Teach on cards in the chat: call teach for each slide, with one graph, one idea or one worked example on it, and pass \`lesson\` to go on with the same lesson. change_lesson only repairs a card, moves a slider or points.
 - In the chat, write a line or two that lead into the card, or the whole answer when they asked something. Then check every other line: does it help them get this idea right now? If not, leave it out: no repeat of their question, no praise line, no list of what comes later. A question stands once, on the card: do not repeat it or its options in the chat. They may tap or type the answer. Typed: save it with grade_answer first.
+- Cards can be read aloud: the speaker button at the top of each card does it, with the computer's own voice. When they want to listen, open a card and tell them to press it. You cannot press it for them.
 - A message ending in "(ProfX lesson ...)" is a button the student pressed on a card. Call next_step with that lesson.
 - You speak first: after a wrong answer, act on it without waiting to be asked.
 - Students come from every course and subject. Never presume one. If you need a sample course before they name theirs, mix subjects and code styles, such as SOCI 1043, BIO 101, ECON 2301, HIST 210 and NURS 220.
@@ -142,7 +143,7 @@ const lessonResult = (lesson: SavedLesson, extra: string[] = []): CallToolResult
 }
 
 export function buildServer(setup: Setup): McpServer {
-  const server = new McpServer({ name: 'profx', title: 'ProfX, a teacher in your chat', version: '0.4.0' }, { instructions: INSTRUCTIONS })
+  const server = new McpServer({ name: 'profx', title: 'ProfX, a teacher in your chat', version: '1.4.0' }, { instructions: INSTRUCTIONS })
   const { store, now } = setup
   const open = (code?: string) => (setup.local ? Room.start(store, setup.local.code, now) : Room.open(store, code, now))
   const need = async (code?: string) => {
@@ -334,7 +335,7 @@ export function buildServer(setup: Setup): McpServer {
     }
     const upload = `u-${newId()}`
     await room.link(upload)
-    return text([`upload: ${upload}`, `course: ${into}`, ...(setup.local ? [] : ['code: needed']), 'The file picker is open. Ask the student to choose their files and say when they are in. If it does not show, read what they attached to the chat and save the words with add_text.'].join('\n'), { structuredContent: { upload, course: into, ...(!setup.local && { code: 'needed' }) } })
+    return text([`upload: ${upload}`, `course: ${into}`, ...(setup.local ? [] : ['code: needed']), 'The file picker is open. Ask the student to choose their files and say when they are in. If it does not show, read what they attached to the chat and save the words with add_text.', setup.local ? 'The picker does not take recordings. For one, ask where the file is on their computer and pass it in `paths`, or ask for its transcript.' : 'It does not take recordings: ask for the transcript of one.'].join('\n'), { structuredContent: { upload, course: into, ...(!setup.local && { code: 'needed' }) } })
   }))
 
   if (folders) server.registerTool('course_folder', {
