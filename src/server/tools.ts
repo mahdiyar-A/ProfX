@@ -46,6 +46,7 @@ When someone wants to learn, understand, practise, revise or get unstuck, call n
 - You speak first: after a wrong answer, act on it without waiting to be asked.
 - Students come from every course and subject. Never presume one. If you need a sample course before they name theirs, mix subjects and code styles, such as SOCI 1043, BIO 101, ECON 2301, HIST 210 and NURS 220.
 - Before you give a shortcut or a rule of thumb, find the case that breaks it. If that case belongs to this topic, do not give the shortcut. If one you gave turns out wrong, say so and replace it.
+- Ask for one permission in a message, the one that matters now. Leave the others for later.
 - Explain a new word before you use it in a question.
 - Never say a student knows something because they said so. Only answers without help count, and the tools keep that record.
 - Never solve work they hand in for marks. Teach the same idea on a similar problem, then they do theirs.
@@ -307,7 +308,7 @@ export function buildServer(setup: Setup): McpServer {
   registerAppTool(server, 'add_files', {
     title: 'Add course files',
     description: setup.local
-      ? 'Saves the student\'s files so lessons can quote and highlight real pages. Pass `paths` to files or folders on this computer that the student named. Without paths it opens a file picker in the chat. Reads PDF, PowerPoint, Word, Markdown, text, notebooks, code, transcripts (.vtt, .srt) and recordings of lectures (mp3, m4a, wav, mp4 and more). A recording is written into text in the background: this returns at once.'
+      ? 'Saves the student\'s files so lessons can quote and highlight real pages. Pass `paths` to files or folders on this computer that the student named. Without paths it opens a file picker in the chat, for everything but recordings. Reads PDF, PowerPoint, Word, Markdown, text, notebooks, code, transcripts (.vtt, .srt) and recordings of lectures (mp3, m4a, wav, mp4 and more). A recording needs its path, so ask where it is on this computer. It is written into text in the background: this returns at once.'
       : 'Opens a file picker in the chat so the student can add PDFs, slides, Word files, notes, code or the transcript of a lecture (.vtt, .srt, .txt). Lessons can then quote and highlight the real pages. Afterwards call read_material.',
     inputSchema: z.object({ student, course, ...(setup.local && { paths: z.array(z.string().min(1).max(500)).max(50).optional().describe('Only files or folders the student asked for') }) }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },

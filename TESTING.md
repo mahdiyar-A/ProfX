@@ -192,3 +192,48 @@ In the real Claude app, by typing: one lesson with a new card per slide, and one
 - Tapping an answer, the start button of a quiz and the download inside the real Claude app.
 - Long use. Six turns do not show what it remembers, or its plans and reviews over days.
 - Real students, and whether people learn more with it.
+
+## 1.4.0 (2 January 2027)
+
+Two new things: lecture recordings become text with times, and a card can be read aloud.
+
+509 unit tests passed, and the 85 screen tests passed (2 more only take pictures).
+
+### Recordings
+Run on a Windows laptop. Nothing leaves the computer. About 430 MB is downloaded once, after a yes.
+
+| Recording | Length | Time to write | Wrong words |
+|---|---|---|---|
+| Lecture, mp3. The speech program and ProfX were each stopped once | 49:20 | 24 min | 7.5% |
+| Lecture, m4a | 49:19 | 23 min | 6.5% |
+| A text read by a computer voice | 1:48 | 71 s, with the speech program stopped once | 1.0% |
+| The same with steady noise | 1:48 | 59 s | 2.4% |
+
+- The lectures were compared with human captions, which are tidied up, so part of the difference is style.
+- 20 quotes of each lecture were checked against the captions: 0.1 to 0.3 seconds off in the middle, 1.6 at most.
+- The short recordings ran through the packaged plugin, the lectures through the build before both features were joined.
+- A broken file, one that breaks off, an almost silent one, the same one twice, stop and go on: each ended with a clear message and nothing lost.
+
+### Read aloud
+- It reads the slide and the question, never the answer or a hint that is not open. It stops when the card is answered or locked. Automatic tests check this.
+- Formulas are said in words, in English only. Checked: fraction, power, root, integral, sum, chemical formula.
+- Heard with a real voice in the Edge browser. Starting one card stops the other.
+
+### Chats
+Twelve first messages, answered by Claude models that had only the plugin's instructions and tools. Nine were run again after fixes. In that second run nothing was downloaded without a yes, and a no was respected.
+
+| Found | Now |
+|---|---|
+| Asked to read aloud, it said it could not | It points to the speaker button |
+| A recording that could not be opened was sent to the file picker, which does not take recordings | It asks where the file is |
+| "Turn this into notes" had no guidance for a new file | It writes the notes from that file |
+| Three permissions were asked in one message | It is told to ask one at a time |
+| Reading formulas aloud would have failed once both features were joined | Fixed |
+
+The last wording changes, one permission at a time and no file picker for recordings, were made after the second run and not tried again in a chat.
+
+### Not tested yet
+- Both features inside the real Claude app: the speaker button, its sound, and a recording from start to end.
+- macOS and Linux, and computers with 8 GB of memory or less.
+- Recordings made by a phone in a real room, strong accents, and long recordings in other languages than English. Persian does not work and needs a transcript.
+- A real screen reader, and voices in other languages.

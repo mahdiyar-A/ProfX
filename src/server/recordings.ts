@@ -168,7 +168,7 @@ export function recordings(setup: { home: string; store: Store; code: string; /*
     if (said === 'no') return `Not started: ${names}. They said no to the download. ${TRANSCRIPT} If they changed their mind, call speech_setup.`
     if (!said) return [
       `Not started: ${names}. Turning it into text needs a one-time download (about ${kit.megabytes} MB) that stays on their computer.`,
-      'Ask once, in two short sentences: may ProfX download that and write the recording into text? It happens on their computer, and the recording never leaves it. Add that they should only record where that is allowed. Then call speech_setup with their answer, and it starts by itself.',
+      'If they already said yes to a download, call speech_setup now. If they said the lecture is in a language it does not know, do not ask. Otherwise ask once, in two or three short sentences: may ProfX download that and write the recording into text? It happens on their computer, and the recording never leaves it. Add that they should only record where that is allowed. Then call speech_setup with their answer, and it starts by itself.',
       LANGUAGES,
       `If no: ${TRANSCRIPT}`,
     ].join('\n')
