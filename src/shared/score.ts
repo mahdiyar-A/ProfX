@@ -119,6 +119,9 @@ export function score(question: Pick<Question, 'answer'>, response: unknown): Ma
       const given = tidy(response)
       const accepted = a.accept.map(tidy)
       if (accepted.includes(given)) return { result: 'right' }
+      // "Vagus (X)": both the name and what is in the brackets have to be right.
+      const both = /^([^()]+)\(([^()]+)\)[.!]?$/.exec(response.trim())
+      if (both && [both[1]!, both[2]!].every((part) => accepted.includes(tidy(part)))) return { result: 'right' }
       const close = accepted.find((w) => LETTER.test(w) && oneSlip(w, given))
       return close ? { result: 'right', say: `Spelling: ${a.accept[accepted.indexOf(close)]}` } : { result: 'wrong' }
     }

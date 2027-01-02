@@ -241,7 +241,9 @@ export function buildServer(setup: Setup): McpServer {
     const unread = ['catchup', 'exam', 'cheatsheet', 'map'].includes(a.intent) && progress.length ? await room.unread(a.course) : []
     const steps = a.lesson ? (await room.lesson(a.lesson)).lesson.steps : undefined
     const answered = new Set((await room.attempts()).map((x) => x.question))
-    const unanswered = steps?.length ? steps.filter((s) => s.question && !answered.has(s.question.id!)).length : undefined
+    // A question on an older card is locked, so only the newest card can hold one that waits.
+    const onTop = Math.max(0, sitting?.steps.findIndex((s) => s.id === sitting.cards?.at(-1)?.from) ?? 0)
+    const unanswered = steps?.length ? steps.slice(onTop).filter((s) => s.question && !answered.has(s.question.id!)).length : undefined
     // These happen in the chat, so the board is not explained.
     const planned = (move.kind === 'map' && !move.visuals.length) || ['their writing', 'their build', 'speak', 'results', 'plan the week'].includes(move.rule)
     const stopped = move.kind === 'stop_teaching' || move.kind === 'decline'
@@ -496,7 +498,7 @@ export function buildServer(setup: Setup): McpServer {
     if (removed !== undefined && !a.add && !a.replace && !a.cue && a.complete === undefined) return text(`Removed ${removed} mark${removed === 1 ? '' : 's'}.`)
     const { lesson, problems, notes, done } = await room.changeLesson(a.lesson, { ...(a.add && { add: a.add }), ...(a.after && { after: a.after }), ...(a.replace && { replace: a.replace }), ...(a.cue && { cue: a.cue }), ...((a.complete !== undefined || a.add?.length) && { complete: a.complete ?? true }) })
     if (done && lesson.purpose === 'sheet') await toFolder(lesson)
-    return text([removed !== undefined && `Removed ${removed} mark${removed === 1 ? '' : 's'}.`, `${done ? `Done: ${done}.` : problems.length ? 'Nothing was changed.' : 'Done.'} The lesson has ${lesson.steps.length} steps: ${lesson.steps.map((s) => `${s.id} (${s.kind})`).join(', ')}`, problems.length ? `NOT applied. Fix these and send them again:\n${list(problems)}` : '', notes.length ? list(notes) : '', done ? `This changed the card where it already is. If anything was said in the chat since, it is out of sight: call show (what: "lesson", lesson: "${lesson.id}") now, before you write. Never wait for them to ask where it went.` : ''].filter(Boolean).join('\n'))
+    return text([removed !== undefined && `Removed ${removed} mark${removed === 1 ? '' : 's'}.`, `${done ? `Done: ${done}.` : problems.length ? 'Nothing was changed.' : 'Done.'} The lesson has ${lesson.steps.length} steps: ${lesson.steps.map((s) => `${s.id} (${s.kind}${s.question ? `, question ${s.question.id}` : ''})`).join(', ')}`, problems.length ? `NOT applied. Fix these and send them again:\n${list(problems)}` : '', notes.length ? list(notes) : '', done ? `This changed the card where it already is. If anything was said in the chat since, it is out of sight: call show (what: "lesson", lesson: "${lesson.id}") now, before you write. Never wait for them to ask where it went.` : ''].filter(Boolean).join('\n'))
   }))
 
   server.registerTool('grade_answer', {
@@ -515,7 +517,7 @@ export function buildServer(setup: Setup): McpServer {
     if (!a.question && a.alone === undefined) throw new Problem('Send `alone` too: true if they worked it out without your help, false if you helped.')
     if (a.question && !a.lesson) throw new Problem('Send the `lesson` this question is in.')
     const g = !a.question ? await room.note(a.lesson, { idea: a.idea!, asked: a.asked!, answer: a.answer!, covered: a.covered, alone: a.alone!, ...(a.mistake && { mistake: a.mistake }) }) : await room.grade(a.lesson!, a.question, a.covered, { ...(a.mistake && { mistake: a.mistake }), ...(a.answer && { answer: a.answer }) })
-    return text([`Recorded as ${g.result}.`, g.missing.length ? `Missing: ${g.missing.join('; ')}. Ask for this as one question. Do not give the model answer: it waits behind a button on the card, and they try first.` : '', `This idea is now: ${g.state.level}.`, moveText(g.move, (await room.ideas()).find((i) => i.id === g.move.idea)?.name, false)].filter(Boolean).join('\n'))
+    return text([`Recorded as ${g.result}.`, g.missing.length ? `Missing: ${g.missing.join('; ')}. Ask for this as one question. Do not give the model answer: it waits behind a button on the card, and they try first.` : '', `This idea is now: ${g.state.level}.`, moveText(g.move, (await room.ideas()).find((i) => i.id === g.move.idea)?.name, false), 'This move is for the message you are answering now. Call next_step only if they also asked for something else.'].filter(Boolean).join('\n'))
   }))
 
   registerAppTool(server, 'show', {

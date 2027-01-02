@@ -83,7 +83,7 @@ describe('new requests', () => {
   })
   it('keeps every noticed thing in the advice', () => {
     const move = decide(ask({ topic: 'cells', noticed: ['second_language', 'notes_thin'] }))
-    expect(move.how).toContain('both languages')
+    expect(move.how).toContain('in their language too')
     expect(move.never).toHaveLength(3)
   })
 })

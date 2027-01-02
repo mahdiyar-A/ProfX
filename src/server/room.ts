@@ -680,7 +680,9 @@ export class Room {
   async teach(input: { /** An open lesson this continues, on a card of its own. */ lesson?: string; title: string; why?: string; purpose: Purpose; course?: string; language?: string; minutes?: number; ideas: (string | IdeaInput)[]; steps: unknown[]; /** Left out: a lesson goes on until it is closed, anything else is whole at once. */ complete?: boolean }): Promise<{ lesson: SavedLesson; problems: string[]; notes: string[] }> {
     const before = input.lesson ? (await this.lesson(input.lesson)).lesson : undefined
     // A quiz keeps its own score, and a full lesson has no room left.
-    const open = before && GOES_ON.includes(before.purpose) && GOES_ON.includes(input.purpose) && before.steps.length + input.steps.length <= LIMIT.steps ? before : undefined
+    // Something explained in passing may turn into a lesson.
+    const joins = (p: Purpose) => p === 'brief' || GOES_ON.includes(p)
+    const open = before && joins(before.purpose) && joins(input.purpose) && before.steps.length + input.steps.length <= LIMIT.steps ? before : undefined
     const course = input.course ?? open?.course ?? 'General'
     const known = await this.ideas()
     // What the teacher called it a moment ago says more than the visual does.
@@ -707,7 +709,7 @@ export class Room {
     const complete = input.complete ?? (light || !GOES_ON.includes(input.purpose))
     const card = { id: newId(8), from: settled.steps[0]!.id! }
     if (open) {
-      const lesson = await this.change<SavedLesson>('lesson', open.id, ({ cue: _, ...l }) => ({ ...l, ...(!light && { light: false }), steps: [...l.steps, ...settled.steps], ideas: [...l.ideas, ...[...list].filter(([id]) => !l.ideas.some((x) => x.id === id)).map(([id, name]) => ({ id, name }))], cards: [...(l.cards ?? [{ id: 'first', from: l.steps[0]!.id! }]), card], complete }))
+      const lesson = await this.change<SavedLesson>('lesson', open.id, ({ cue: _, ...l }) => ({ ...l, ...(l.purpose === 'brief' && { purpose: input.purpose }), ...(!light && { light: false }), steps: [...l.steps, ...settled.steps], ideas: [...l.ideas, ...[...list].filter(([id]) => !l.ideas.some((x) => x.id === id)).map(([id, name]) => ({ id, name }))], cards: [...(l.cards ?? [{ id: 'first', from: l.steps[0]!.id! }]), card], complete }))
       await this.change<Student>('student', this.owner, (s) => ({ ...s, current: lesson.id }))
       return { lesson, problems: settled.problems, notes: [...notes, ...settled.notes] }
     }
@@ -912,9 +914,10 @@ export class Room {
     if (!waiting && !more.answer?.trim()) throw new Problem('There is no answer to grade yet. If the student answered in the chat, pass their words in `answer`.')
     const hits = covered.filter(Boolean).length
     const text = waiting?.answer ?? more.answer!
-    // Numbers and words are checked by code. A choice or an order said in words is for the teacher to judge.
+    // Numbers and words are checked by code, but a right word can be written in a way nobody listed. A choice or an order said in words is for the teacher to judge.
     const response = own ? undefined : typed(question, text)
-    const mark: Mark = response === undefined ? { result: 'ungraded' } : score(question, response)
+    const checked: Mark = response === undefined ? { result: 'ungraded' } : score(question, response)
+    const mark: Mark = question.answer.type === 'blank' && checked.result === 'wrong' && hits === points.length ? { result: 'right' } : checked
     const given = JSON.stringify(response)?.slice(0, 300)
     const result = mark.result !== 'ungraded' ? mark.result : hits === points.length ? 'right' : hits ? 'partly' : 'wrong'
     const mistake = result === 'right' ? undefined : (more.mistake ?? mark.mistake)

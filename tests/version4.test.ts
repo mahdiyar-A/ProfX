@@ -238,3 +238,79 @@ describe('from the known list', () => {
     expect(await s.call('next_step', { intent: 'unclear', course: 'D' })).toMatch(/Deadline: .*hours from now/)
   })
 })
+
+describe('typed answers', () => {
+  const blank = { kind: 'check', say: 'x', idea: 'Nerves', question: { ask: 'Which nerve? ___', because: 'b', idea: 'Nerves', answer: { type: 'blank', accept: ['spinal accessory', 'XI'] } } }
+  it('counts a right word written in a way nobody listed', async () => {
+    const s = await student([idea('Nerves')])
+    const lesson = await s.open([blank, blank, blank], { purpose: 'quiz' })
+    const mark = async (at: number, answer: string, covered: boolean) => (await (await s.room()).grade(lesson.id, lesson.steps[at]!.question!.id!, [covered], { answer })).result
+    expect(await mark(0, 'Spinal accessory (XI)', false)).toBe('right')
+    expect(await mark(1, 'number eleven, the accessory one', true)).toBe('right')
+    expect(await mark(2, 'vagus', false)).toBe('wrong')
+  })
+  it('gives the next move once, with the mark', async () => {
+    const s = await student([idea('E1')])
+    const lesson = await s.open([ask('E1')])
+    expect(await s.call('grade_answer', { lesson: lesson.id, question: lesson.steps[0]!.question!.id, answer: '4', covered: [true] })).toMatch(/NEXT MOVE[\s\S]*Call next_step only if they also asked for something else/)
+  })
+})
+
+describe('in a lesson of its own', () => {
+  it('does not ask whether its own question is homework', async () => {
+    const s = await student([idea('E1')])
+    const { id } = await s.open([ask('E1')])
+    expect((await s.next('unstick', { lesson: id, noticed: ['just_answer'], graded: 'unknown' })).how).toMatch(/from your own lesson, it is not graded/)
+  })
+  it('does not wait for a question on a locked card', async () => {
+    const s = await student([idea('E1')])
+    const { id } = await s.open([ask('E1', 'old?')], { complete: false })
+    const again = async () => s.call('next_step', { intent: 'teach', course: 'C', lesson: id, graded: 'no', idea: 'E1' })
+    const second = await (await s.room()).teach({ lesson: id, title: 'L', purpose: 'teach', course: 'C', ideas: [], steps: [ask('E1', 'new?')] })
+    expect(await again()).toMatch(/still waits/)
+    await s.answer(second.lesson, 1, true)
+    expect(await again()).not.toMatch(/still wait/)
+  })
+  it('goes on from something explained in passing', async () => {
+    const s = await student([idea('E1')])
+    const brief = await (await s.room()).teach({ title: 'L', purpose: 'brief', course: 'C', ideas: ['E1'], steps: [{ kind: 'explain', say: 'x' }] })
+    const on = await (await s.room()).teach({ lesson: brief.lesson.id, title: 'L', purpose: 'teach', course: 'C', ideas: ['E1'], steps: [ask('E1')] })
+    expect(on.lesson).toMatchObject({ id: brief.lesson.id, purpose: 'teach', complete: false })
+    expect(on.lesson.cards).toHaveLength(2)
+  })
+})
+
+describe('a test tomorrow and three topics', () => {
+  it('plans once, and a topic they got right comes back as practice', async () => {
+    const s = await student([idea('E1'), idea('E2')])
+    const about = { about: { deadline: soon(20) }, minutes: 110 }
+    expect(await s.next('catchup', about)).toMatchObject({ kind: 'plan_time', how: expect.stringMatching(/do not repeat it/) })
+    const lesson = await s.open([ask('E1'), ask('E2'), ask('E2')], { complete: false })
+    await s.answer(lesson, 0, true)
+    await s.answer(lesson, 1, true)
+    await s.answer(lesson, 2, true)
+    const back = await s.next('teach', { lesson: lesson.id })
+    expect(back).toMatchObject({ kind: 'practise', steps: ['check'] })
+    expect(back.why).toMatch(/E1/)
+  })
+  it('gives the id of a question that was swapped', async () => {
+    const s = await student([idea('E1')])
+    const lesson = await s.open([ask('E1')])
+    const said = await s.call('change_lesson', { lesson: lesson.id, replace: [{ step: lesson.steps[0]!.id, with: ask('E1', 'easier?') }] })
+    expect(said).toMatch(/\(check, question \w+\)/)
+  })
+})
+
+it('asks before the reason only once: a belief that comes back gets the reason', async () => {
+  const s = await student([idea('E1')])
+  const lesson = await s.open([ask('E1'), ask('E1')], { complete: false })
+  const believes = { lesson: lesson.id, noticed: ['wrong_belief'] }
+  await s.answer(lesson, 0, false)
+  const again = await s.next('teach', believes)
+  expect(again).toMatchObject({ kind: 'correct_belief', steps: ['explain', 'try'] })
+  expect(again.how).toMatch(/Give the reason now/)
+  expect(again.how).not.toMatch(/first time it shows/)
+  const fresh = await student([idea('E1')])
+  expect((await fresh.next('teach', { idea: 'E1', noticed: ['wrong_belief'] })).how).toMatch(/first time it shows/)
+  expect((await fresh.next('teach', { idea: 'E1', noticed: ['wrong_belief'] })).how).toMatch(/Give the reason now/)
+})

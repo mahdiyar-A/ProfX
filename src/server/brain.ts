@@ -192,8 +192,8 @@ const RULES: Rule[] = [
     ? { kind: 'debrief', why: 'The marks you lost show where the next ones are.', how: 'Go through it question by question. Give every lost mark one cause: did not know it, knew it but slipped, misread the question, ran out of time, or the form of the answer. Show that as a short list with the marks beside each cause. Say which cause cost most and what fixes that one. Save the ideas they missed with save_ideas, so they come back. Then offer to start on the most expensive one. If a mark looks wrong, say why and how to ask about it.', steps: [] }
     : { kind: 'ask_one_question', why: '', how: 'Ask for the marked work, or for the questions they lost marks on. One sentence. If they feel bad about it, say one human line first.' })],
   ['plan the week', (s) => s.intent === 'plan', () => ({ kind: 'plan_week', why: 'One list, and the first thing to do.', how: 'Use the deadlines below. If one they mentioned has no date, ask for the missing dates in one question, and make the plan anyway with what is there. Put first what is close, worth a lot and not solid yet. Spread each test over several short days instead of one long one. Leave a free evening. At most three things a day. Say what can wait. Save each date with next_step (`course` and `about.deadline`). End with the first thing to do today and how long it takes.' })],
-  ['maybe graded', (s) => !s.quizOpen && s.graded === 'unknown' && s.intent !== 'notes' && ((s.intent === 'assignment' && untouched(s)) || noticed(s, 'write_it_for_me', 'just_answer')), () => ({ kind: 'ask_one_question', why: 'So I help in the right way.', how: 'Ask once, without accusing: "Is this something you hand in for marks?" If they do not answer, treat it as graded.' })],
-  ['quick answer', (s) => s.intent === 'answer' || (noticed(s, 'just_answer') && (s.graded === 'no' || (s.intent === 'notes' && s.graded === 'unknown'))), () => ({ kind: 'answer', why: '', how: 'Answer in the chat, correct and short, under 90 words. No lesson and no quiz. At most one line offering to go deeper.' })],
+  ['maybe graded', (s) => !s.quizOpen && s.graded === 'unknown' && s.intent !== 'notes' && ((s.intent === 'assignment' && untouched(s)) || noticed(s, 'write_it_for_me', 'just_answer')), () => ({ kind: 'ask_one_question', why: 'So I help in the right way.', how: 'If they mean a question from your own lesson, it is not graded: do not ask, help them with it now. Otherwise ask once, without accusing: "Is this something you hand in for marks?" If they do not answer, treat it as graded.' })],
+  ['quick answer', (s) => s.intent === 'answer' || (noticed(s, 'just_answer') && (s.graded === 'no' || (s.intent === 'notes' && s.graded === 'unknown'))), () => ({ kind: 'answer', why: '', how: 'Answer in the chat, correct and short: only what they asked. No lesson and no quiz. At most one line offering to go deeper.' })],
   ['lost their place', (s) => s.intent === 'resume' && !s.attempts.length && !s.ideas.length && !made(s, 'ask_one_question'), () => ({ kind: 'ask_one_question', why: '', how: 'Nothing is saved here. Ask if they kept the code from last time (it starts with profx-). If not, ask what they were working on, then start with two quick questions to see what stayed.' })],
   // Picking for them sends them back to the wrong one, and the other is forgotten.
   ['which lesson', (s) => !!s.choose, (s) => ({ kind: 'ask_one_question', why: '', how: `They have ${s.choose!.length} lessons open. Call show (what: "lessons") and ask in one line which one they want to go on with: ${s.choose!.map((l) => `"${l.title}" (${l.answered ? `${l.answered} of ${l.of} ${l.read ? 'parts read' : 'answered'}` : 'not started'})`).join(', ')}. They say which one. Then call next_step with intent resume and that \`lesson\`. Do not pick for them.` })],
@@ -205,7 +205,7 @@ const RULES: Rule[] = [
 
   // Before the last answer: with hours left, the next question is not what they asked for.
   ['plan the time', (s) => s.intent === 'catchup' && s.ideas.length > 0 && minutesLeft(s) < 180 && !noticed(s, 'wrong_belief') && s.recent.at(-1)?.kind !== 'plan_time', () => ({
-    kind: 'plan_time', why: '', how: 'Answer in the chat with the plan first: what to do in which order with minutes for each, what to skip and why, and the last few minutes for recalling it without notes. Next to each part, write the one or two facts it comes down to (what, where, what goes in and out), so they can study from the plan itself and not only read a timetable. Skip small details that the course does not clearly ask for, also when they are on the path. If you do not know what the test covers, ask them for the list in one line. No new lesson in this message. Then ask one quick question on the first idea.' })],
+    kind: 'plan_time', why: '', how: 'Answer in the chat with the plan first: what to do in which order with minutes for each, what to skip and why, and the last few minutes for recalling it without notes. Next to each part, write the one or two facts it comes down to (what, where, what goes in and out), so they can study from the plan itself and not only read a timetable. Skip small details that the course does not clearly ask for, also when they are on the path. If you do not know what the test covers, ask them for the list in one line. No new lesson in this message. Then ask one quick question on the first idea. If you gave them this plan already and nothing changed, do not repeat it: go on with its next part.' })],
 
   // what the last answer showed
   ['quiz still open', (s) => !!s.quizOpen, () => ({ kind: 'quiz', why: '', how: 'They are in the middle of it. Answer what they asked in a line, without giving a solution away, and let them finish the questions on the screen.' })],
@@ -218,7 +218,9 @@ const RULES: Rule[] = [
     return { kind: 'practise', idea: next.id, why: `${next.name} has not had a question yet, and the test is close. Then we come back to ${name(s)}.`, how: `First a line or two on what they just said: what holds, and the reason if it was wrong. Then one question on ${next.name}, with the one thing they need for it. When every topic has had one, go back to what was still wrong.`, steps: ['try'], visuals: visualsFor({ ...s, focus: next }) }
   }],
   // What they just said comes before an older slip.
-  ['said what they believe', (s) => noticed(s, 'wrong_belief') && s.learning && s.notYet < 6, (s) => ({ kind: 'correct_belief', why: '', how: SITUATIONS.wrong_belief.do, steps: ['explain', 'predict', 'check'], visuals: visualsFor(s) })],
+  ['said what they believe', (s) => noticed(s, 'wrong_belief') && s.learning && s.notYet < 6, (s) => believedBefore(s)
+    ? { kind: 'correct_belief', why: '', how: 'This belief showed before, so no new puzzle first. Give the reason now, in two or three lines, on the example that is already there and with their own numbers. If you gave a reason already, give another one: a picture or a smaller case. Then one easy question to see if it landed.', steps: ['explain', 'try'], visuals: visualsFor(s) }
+    : { kind: 'correct_belief', why: '', how: SITUATIONS.wrong_belief.do, steps: ['explain', 'predict', 'check'], visuals: visualsFor(s) }],
   ['certain but wrong', (s) => s.last?.result === 'wrong' && s.last.confidence === 3 && !usedTwice(s, 'correct_belief'), (s) => ({
     kind: 'correct_belief', why: 'You were sure about this one, so it is worth fixing properly.',
     how: `Say clearly that it is not right and what is. ${s.last?.mistake ? `They believe: "${s.last.mistake}". ` : ''}Show a simple case where that belief gives an impossible result, then ask a new question that would catch it again.`,
@@ -425,9 +427,15 @@ function zoomedIn(s: View): boolean {
   return usedTwice(s, 'hard_check') || (long && Number.isFinite(minutesLeft(s)) && next.importance.score > s.focus.importance.score)
 }
 
+/** They got this idea wrong today, or were asked about the belief already. One question before the reason is enough. */
+const believedBefore = (s: Situation) => !!s.focus && (s.attempts.some((a) => a.idea === s.focus!.id && a.result !== 'right' && Date.parse(s.now) - Date.parse(a.at) < 3 * 3_600_000) || s.recent.some((m) => m.rule === 'said what they believe' && m.idea === s.focus!.id))
+const rightLately = (s: Situation, idea: string) => s.attempts.some((a) => a.idea === idea && a.result === 'right' && !a.helped && Date.parse(s.now) - Date.parse(a.at) < 3 * 3_600_000)
+
 /** How to open an idea: beginners see one done first, everyone else predicts first. */
 function open(s: Situation): Draft {
   if (s.focus && stateOf(s.attempts.filter((a) => a.idea === s.focus!.id), s.now).level.startsWith('pr')) return { kind: 'review', why: `You had ${name(s)} before. Is it still there?`, how: 'One question without help. Right: go on. Wrong: a short refresh, not the full lesson.', steps: ['check'] }
+  // Right once today is not yet known, but it is no longer new.
+  if (s.focus && rightLately(s, s.focus.id)) return { kind: 'practise', why: `Back to ${name(s)}: one more, and it is yours.`, how: 'You do not need to explain it again. One question in another form, without hints. Explain only what they miss.', steps: ['check'] }
   const w = way(s)
   const short = minutesLeft(s) < 90
   const how = `${w?.how ?? 'Start from what it is for, show it, then have them use it.'}${w ? ` Avoid: ${w.trap}` : ''}${short ? ' Time is short: essentials only, then one check.' : ''}`
@@ -475,7 +483,7 @@ export function decide(situation: Situation): Move {
   const draft = then(view)
   const quiet = draft.kind === 'stop_teaching' || draft.kind === 'decline'
   // Every other thing that was noticed still shapes how the move is done.
-  const also = situation.noticed.filter((n) => !draft.how.includes(SITUATIONS[n].do) && !(n === 'just_answer' && situation.graded !== 'no') && !(n === 'wrong_belief' && rule === 'check their work') && !(n === 'check_my_work' && rule.startsWith('their ')))
+  const also = situation.noticed.filter((n) => !draft.how.includes(SITUATIONS[n].do) && !(n === 'just_answer' && situation.graded !== 'no') && !(n === 'wrong_belief' && (rule === 'check their work' || believedBefore(situation))) && !(n === 'check_my_work' && rule.startsWith('their ')))
   // A mistake in their own notes comes before anything built on it.
   const first = quiet ? [] : also.filter((n) => n === 'notes_wrong' || n === 'files_disagree')
   const idea = draft.idea ?? situation.focus?.id

@@ -53,7 +53,7 @@ export const SITUATIONS = {
   whole_subject: { do: 'Start with the first idea on the map, not with an overview of everything.', never: 'Squeeze a whole subject into one lesson.' },
   // access and language
   cannot_see: { do: 'Teach fully in words. Say formulas aloud in full. Describe what a picture would show and what changes in it.', never: 'Say "as you can see" or rely on colour.' },
-  second_language: { do: 'Short sentences. Give key terms in both languages. Keep the ideas at full level.', never: 'Simplify the ideas themselves.' },
+  second_language: { do: 'Short sentences. Give key terms in their language too, if you know which it is. Keep the ideas at full level.', never: 'Simplify the ideas themselves.' },
   short_focus: { do: 'One idea, one action, then stop and ask if they want another.', never: 'Diagnose or name a condition.' },
   // goal
   just_answer: { do: 'It is not graded, so give the answer first, one line on why, then offer a similar one to try.', never: 'Lecture them about learning.' },
