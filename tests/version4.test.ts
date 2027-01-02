@@ -1,4 +1,4 @@
-/** Fixes that came out of a blind test with made-up students, each with the situation it is for. */
+/** Lessons stay short and answers count once, each with the situation it is for. */
 import { shuffled } from '../src/shared/score.ts'
 import { describe, expect, it } from 'vitest'
 import type { Intent } from '../src/server/brain.ts'
