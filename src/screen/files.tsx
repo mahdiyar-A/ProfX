@@ -153,7 +153,7 @@ function Recordings() {
       <h1>Your recordings</h1>
       {now && !now.list.length && <p>Everything is written. Continue in the chat.</p>}
       <ul className="file-list">{now?.list.map((r) => (
-        <li key={r.id}>
+        <li key={r.id} className={r.state === 'failed' ? 'problem' : undefined}>
           <span className="file-name">{r.name}</span>
           <span className="file-state">{words(r)}{r.state === 'waiting' && <> <button className="quiet" aria-label={`Stop ${r.name}`} onClick={() => stop(r.id)}>Stop</button></>}</span>
           {r.state === 'waiting' && !!r.seconds && <progress value={r.upTo} max={r.seconds} aria-label={`How much of ${r.name} is written`} />}

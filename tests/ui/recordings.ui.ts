@@ -25,6 +25,7 @@ for (const width of [320, 760]) {
     await expect(app.getByText('18:00 of 50:00')).toBeVisible()
     await expect(app.getByRole('progressbar')).toHaveJSProperty('position', 0.36)
     await expect(app.getByText('Could not be finished.')).toBeVisible()
+    expect((await app.getByText('Lecture 4.mp3').boundingBox())!.width, 'the name fits on a line').toBeGreaterThan(80)
     if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/recordings-${width}.png` })
     expect(await app.locator('html').evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0)
     const { violations } = await new AxeBuilder({ page }).include('iframe').disableRules(['page-has-heading-one', 'region', 'landmark-one-main']).analyze()
