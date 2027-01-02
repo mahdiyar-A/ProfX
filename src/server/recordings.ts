@@ -25,6 +25,7 @@ export type Ear = {
 
 const TRIES = 3
 const TRANSCRIPT = 'Ask for a transcript of it instead (.txt, .vtt or .srt): many lecture systems, such as Zoom, Teams and Panopto, can save one. add_files reads that with no download.'
+const LANGUAGES = 'It knows English, French, Spanish, German and 21 other European languages. In any other language it writes nonsense, so ask for a transcript of such a lecture instead.'
 const MEANWHILE = 'Do now: say in one line that it is running, then teach something that does not need it, or ask what they remember from it. Do not wait, and do not call this again for the same file: read_material shows how far it is.'
 
 /** The real thing: a second process of this same program. */
@@ -167,7 +168,8 @@ export function recordings(setup: { home: string; store: Store; code: string; /*
     if (said === 'no') return `Not started: ${names}. They said no to the download. ${TRANSCRIPT} If they changed their mind, call speech_setup.`
     if (!said) return [
       `Not started: ${names}. Turning it into text needs a one-time download (about ${kit.megabytes} MB) that stays on their computer.`,
-      'Ask once, in one or two short sentences, if you may: it is written on their computer and the recording never leaves it. Add that they should only record where that is allowed. Then call speech_setup with their answer, and it starts by itself.',
+      'Ask once, in two short sentences: may ProfX download that and write the recording into text? It happens on their computer, and the recording never leaves it. Add that they should only record where that is allowed. Then call speech_setup with their answer, and it starts by itself.',
+      LANGUAGES,
       `If no: ${TRANSCRIPT}`,
     ].join('\n')
     if (!(await kit.ready())) return `Waiting: ${names}. The download it needs is at ${await kit.share()}%${trouble ? ` and had a problem, so it is tried again now (${trouble})` : ''}. It starts by itself after that.\n${MEANWHILE}`

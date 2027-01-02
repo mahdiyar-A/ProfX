@@ -81,6 +81,8 @@ it('asks before the download, starts by itself after a yes, and answers with the
   const { call, until, store, room } = await local(ear)
   const asked = await call('add_files', { course: 'Calculus 1', paths: [sound('Lecture 5.m4a')] })
   expect(asked.text).toMatch(/Not started: "Lecture 5.m4a".*about 430 MB[\s\S]*speech_setup[\s\S]*transcript/)
+  expect(asked.text).toContain('about the folder in a later message')
+  expect(asked.text).toContain('In any other language it writes nonsense')
   expect((await call('read_material', { course: 'Calculus 1' })).text).toContain('speech_setup')
   expect((await call('speech_setup', { allow: true })).text).toMatch(/^Started/)
   await until('done')
