@@ -15,6 +15,7 @@ import { newId, Problem, Room, type SavedFile, type SavedLesson } from './room.t
 import type { Store } from './store.ts'
 import { howFar, type Recordings } from './recordings.ts'
 import { LETTERS, shuffled } from '../shared/score.ts'
+import { spoken } from './spoken.ts'
 import { KINDS, SITUATION_NAMES, WAYS } from './teaching.ts'
 import { pageOf } from './page.tsx'
 
@@ -611,6 +612,9 @@ export function buildServer(setup: Setup): McpServer {
     if (lesson.ideas.length && lesson.purpose !== 'sheet' && !(await room.isDone(a.lesson))) throw new Problem('Finish the lesson first.')
     return data({ name: `${safeName(lesson.title)}.html`, html: pageOf(lesson, lesson.course ?? '') })
   }))
+  registerAppTool(server, 'say_formulas', {
+    description: 'Used by the ProfX screen.', inputSchema: z.object({ formulas: z.array(z.string().max(4000)).max(30) }), annotations: { readOnlyHint: true }, _meta: onlyScreen,
+  }, (a) => safely(async () => data({ words: await spoken(a.formulas) })))
   registerAppTool(server, 'keep_place', {
     description: 'Used by the ProfX screen.',
     inputSchema: z.object({ lesson: link, hint: z.object({ question: z.string().max(60), count: z.number().int().min(1).max(5) }).optional(), step: z.string().max(60).optional() }),
