@@ -144,7 +144,7 @@ const lessonResult = (lesson: SavedLesson, extra: string[] = []): CallToolResult
 }
 
 export function buildServer(setup: Setup): McpServer {
-  const server = new McpServer({ name: 'profx', title: 'ProfX, a teacher in your chat', version: '1.4.0' }, { instructions: INSTRUCTIONS })
+  const server = new McpServer({ name: 'profx', title: 'ProfX, a teacher in your chat', version: '1.4.1' }, { instructions: INSTRUCTIONS })
   const { store, now } = setup
   const open = (code?: string) => (setup.local ? Room.start(store, setup.local.code, now) : Room.open(store, code, now))
   const need = async (code?: string) => {

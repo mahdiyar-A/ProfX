@@ -237,3 +237,17 @@ The last wording changes, one permission at a time and no file picker for record
 - macOS and Linux, and computers with 8 GB of memory or less.
 - Recordings made by a phone in a real room, strong accents, and long recordings in other languages than English. Persian does not work and needs a transcript.
 - A real screen reader, and voices in other languages.
+
+## 1.4.1 (2 January 2027)
+
+The installed 1.4.0 was tried as a new student would use it.
+
+| Tried | Result |
+|---|---|
+| A recording of 1:47, with nothing downloaded before | It asked first. The download took 15 seconds on a fast connection, the first words came 34 seconds after the yes, and everything was written after 72 seconds |
+| Read aloud in Edge, with a real voice | All five sentences were said and every word was marked |
+| Read aloud in the browser inside the Claude app | **No sound.** That browser reports the end of every sentence at once, also outside ProfX |
+
+In the last case the card went back to its button and said nothing. Now it says that no sound came and that the text can still be read.
+
+Whether cards in a Claude chat can speak is still not known.

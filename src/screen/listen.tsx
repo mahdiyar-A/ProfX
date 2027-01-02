@@ -175,15 +175,19 @@ export function Listen({ language: written, until = [] }: { language: string | u
     u.rate = choice.rate
     const fail = () => stop('No sound came from this computer’s voice. You can still read it here.')
     timer.current = window.setTimeout(fail, PATIENCE)
-    u.onstart = () => { if (n.said === u) { clearTimeout(timer.current); if (!words.current) mark(s, 0, s.text.length) } }
+    let began = false
+    u.onstart = () => { if (n.said === u) { began = true; clearTimeout(timer.current); if (!words.current) mark(s, 0, s.text.length) } }
     u.onboundary = (e) => {
       if (n.said !== u || e.name === 'sentence') return
+      began = true
       clearTimeout(timer.current)
       words.current = true
       n.at = from + e.charIndex
       mark(s, n.at, e.charLength || /^[\p{L}\p{N}'’-]*/u.exec(s.text.slice(n.at))![0].length || 1)
     }
-    u.onend = () => { if (n.said === u) { clearTimeout(timer.current); heard.current.add(s.text); n.i++; n.at = 0; speak() } }
+    const asked = performance.now()
+    // A muted page, or an app that cannot speak, reports the end at once without ever starting.
+    u.onend = () => { if (n.said === u) { if (!began && performance.now() - asked < 100) return fail(); clearTimeout(timer.current); heard.current.add(s.text); n.i++; n.at = 0; speak() } }
     // Another card began to speak. That is not a fault.
     u.onerror = (e) => { if (n.said === u) { n.said = undefined; if (e.error === 'interrupted' || e.error === 'canceled') stop(); else fail() } }
     speechSynthesis.speak(u)

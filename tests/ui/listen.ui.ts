@@ -199,6 +199,14 @@ test('no voices, no button. Voices that come late bring it', async ({ page }) =>
   await expect(button(app, 'Listen')).toBeVisible()
 })
 
+test('says plainly when the voice ends without ever starting', async ({ page }) => {
+  const app = await open(page, 'choice')
+  await page.frames()[1]!.evaluate(() => { const s = window.speechSynthesis as any; const speak = s.speak.bind(s); s.speak = (u: unknown) => { speak(u); setTimeout(() => (window as any).voice.end()) } })
+  await button(app, 'Listen').click()
+  await expect(app.getByText('No sound came')).toBeVisible({ timeout: 2_000 })
+  await expect(button(app, 'Listen')).toBeVisible()
+})
+
 test('says plainly when no sound comes', async ({ page }) => {
   const app = await open(page, 'choice')
   await button(app, 'Listen').click()
