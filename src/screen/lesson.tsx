@@ -2,6 +2,7 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Lesson, Source, Step } from '../shared/lesson.ts'
+import { place } from '../shared/material.ts'
 import type { Result } from '../shared/score.ts'
 import { call, canDownload, connect, download, fullscreen, insist, read, say, tell } from './host.ts'
 import { QuestionView, type Known, type Try } from './question.tsx'
@@ -362,7 +363,7 @@ function Sources({ list, lesson }: { list: Source[]; lesson: string }) {
   const s = open === undefined ? undefined : list[open]
   return (
     <div className="sources">
-      {list.map((x, i) => <button key={i} className="quiet" aria-expanded={open === i} onClick={() => setOpen(open === i ? undefined : i)}>{x.file}, page {x.page}{MATCH[x.match ?? 'exact']}</button>)}
+      {list.map((x, i) => <button key={i} className="quiet" aria-expanded={open === i} onClick={() => setOpen(open === i ? undefined : i)}>{x.file}, {place(x)}{MATCH[x.match ?? 'exact']}</button>)}
       {s && <VisualView key={open} visual={{ type: 'page', file: s.file, page: s.page, marks: [s.text] }} onDone={() => undefined} lesson={lesson} big={false} saved={false} />}
     </div>
   )

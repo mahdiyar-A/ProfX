@@ -4,7 +4,7 @@
  */
 import type { Page, ReadFile, Warning } from '../shared/material.ts'
 
-export type Role = 'syllabus' | 'past exam' | 'assignment' | 'notes' | 'slides' | 'reading' | 'code' | 'unknown'
+export type Role = 'syllabus' | 'past exam' | 'assignment' | 'notes' | 'slides' | 'reading' | 'recording' | 'code' | 'unknown'
 export type Term = { term: string; count: number; pages: number[] }
 export type FileDigest = {
   name: string
@@ -108,6 +108,8 @@ const ROLES: [Role, RegExp, RegExp][] = [
 
 export function guessRole(file: ReadFile): Role {
   if (file.kind === 'code') return 'code'
+  // What is said in a lecture names exams and homework all the time.
+  if (file.kind === 'recording') return 'recording'
   const base = file.name.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ')
   const start = file.pages.slice(0, 3).map((p) => p.text).join('\n').slice(0, 6000)
   let best: Role = 'unknown'

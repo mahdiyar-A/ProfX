@@ -1,7 +1,7 @@
 /** Visuals that hold still: a comparison, a timeline and a page from the student's own file. */
 import { useEffect, useState } from 'react'
 import type { VisualOf } from '../../shared/lesson.ts'
-import type { Line } from '../../shared/material.ts'
+import { place, type Line } from '../../shared/material.ts'
 import { plain } from '../../shared/words.ts'
 import { call } from '../host.ts'
 import { type VisualProps } from '../parts.tsx'
@@ -83,7 +83,8 @@ export function PageView({ v, lesson, onDone }: VisualProps<VisualOf<'page'>> & 
     return () => { live = false }
   }, [lesson, v.file, v.page])
 
-  const caption = <p className="caption">{v.file}, page {v.page}</p>
+  const first = typeof page === 'object' ? [...markedLines(page.lines, v.marks)][0] ?? 0 : undefined
+  const caption = <p className="caption">{v.file}, {place({ page: v.page, at: first === undefined ? undefined : (page as Loaded).lines[first]?.at })}</p>
   if (typeof page === 'string') return <>{caption}<p>{page}</p>{v.marks.map((m) => <blockquote key={m}>{m}</blockquote>)}</>
   if (!page) return <>{caption}<div className="page-wait" aria-busy="true" /></>
   const marked = markedLines(page.lines, v.marks)

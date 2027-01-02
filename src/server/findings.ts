@@ -30,7 +30,7 @@ export const FindingInput = z.object({
   idea: line(80).optional().describe('The idea it is about, by name. Leave out if it is about the form of the exam: length, kinds of questions, what is allowed'),
   says: line(400).describe('What it says. From a saved file, copy the exact words'),
   from: z.enum(Object.keys(SOURCES) as [From, ...From[]]).describe('professor: something they said. outline: the course outline. tip: someone heard it. review: a public student review'),
-  where: line(300).describe('The page address, who said it, or the saved file and page, like "Midterm 2025.pdf, page 2"'),
+  where: line(300).describe('The page address, who said it, or the saved file and page, like "Midterm 2025.pdf, page 2" or "Lecture 5.m4a, 23:10"'),
   points: z.enum(['more', 'less']).default('more').describe('less: it says the idea will not be on the exam, or hardly'),
   teacher: z.enum(['same', 'other', 'unknown']).default('unknown').describe('For a past exam: written by the teacher they have now?'),
   date: line(40).optional().describe('When it is from, for example 2025'),

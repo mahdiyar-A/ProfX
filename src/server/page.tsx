@@ -1,6 +1,7 @@
 /** A lesson or cheat sheet as one page to read or print, with nothing in it that runs. */
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Lesson } from '../shared/lesson.ts'
+import { place } from '../shared/material.ts'
 import { answerText } from '../screen/answers.tsx'
 import { Text } from '../screen/text.tsx'
 
@@ -26,7 +27,7 @@ export function pageOf(lesson: Lesson, course: string): string {
             {s.lines.length > 0 && <ol>{s.lines.map((l, i) => <li key={i} dir="auto"><Text as="span">{l.text}</Text>{l.why && <> <small><Text as="span">{l.why}</Text></small></>}</li>)}</ol>}
             {s.question && <><Text>{s.question.ask}</Text><Text>{`**${answerText(s.question)}**`}</Text><Text>{s.question.because}</Text></>}
             {s.visual && <p><small>There is a picture here. Open the lesson in ProfX to use it.</small></p>}
-            {s.sources.length > 0 && <p><small>{s.sources.map((x) => `${x.file}, page ${x.page}`).join('; ')}</small></p>}
+            {s.sources.length > 0 && <p><small>{s.sources.map((x) => `${x.file}, ${place(x)}`).join('; ')}</small></p>}
           </section>
         ))}
       </body>

@@ -1,7 +1,7 @@
 /** The map of a course: joins the same idea from several files, checks its quotes, links what depends on what, and ranks it. */
 import { z } from 'zod'
 import { Source } from '../shared/lesson.ts'
-import type { ReadFile } from '../shared/material.ts'
+import type { Page, ReadFile } from '../shared/material.ts'
 import { plain } from '../shared/words.ts'
 import { fold, guessRole } from './digest.ts'
 import { KINDS } from './teaching.ts'
@@ -117,26 +117,35 @@ export function checkQuote(quote: Source, files: readonly ReadFile[], relayed: R
   if (!file) return { ok: false, why: `there is no file called "${quote.file}". Files: ${files.map((f) => f.name).slice(0, 8).join(', ') || 'none'}` }
   const page = file.pages.find((p) => p.n === quote.page)
   if (!page) return { ok: false, why: `"${file.name}" has no page ${quote.page}` }
-  const needle = flatten(quote.text).text
+  // read_material shows the time in front of each line, and it can come back inside the quote.
+  const said = file.kind === 'recording' ? quote.text.replace(/\[(?:\d+:)?\d+:\d\d\]/g, ' ') : quote.text
+  const needle = flatten(said).text
   if (needle.length < 3) return { ok: false, why: 'the quote has no words in it' }
   const origin = relayed.has(file.name)
-  const on = (p: { n: number; text: string }): Source | undefined => {
+  const on = (p: Page): Source | undefined => {
     const hay = flatPage(p)
     const exact = hay.text.indexOf(needle)
-    if (exact >= 0) return { file: file.name, page: p.n, text: original(p.text, hay, exact, exact + needle.length), match: origin ? 'relayed' : 'exact' }
+    if (exact >= 0) return { file: file.name, page: p.n, text: original(p.text, hay, exact, exact + needle.length), match: origin ? 'relayed' : 'exact', ...timeOf(p, hay.at[exact]!) }
     // Loose matching is slow and only believable near the page that was named.
     if (needle.length < 24 || Math.abs(p.n - page.n) > 2) return undefined
     const near = closest(needle, hay.text)
     // A changed number or a "not" changes the meaning, so those must be the same.
     if (near.score < 0.82) return undefined
     const real = original(p.text, hay, near.start, near.end)
-    return sameFacts(quote.text, real) ? { file: file.name, page: p.n, text: real, match: origin ? 'relayed' : 'close' } : undefined
+    return sameFacts(said, real) ? { file: file.name, page: p.n, text: real, match: origin ? 'relayed' : 'close', ...timeOf(p, hay.at[near.start]!) } : undefined
   }
   const here = on(page)
   if (here) return { ok: true, source: here }
   const elsewhere = file.pages.filter((p) => p !== page).map(on).find((s) => s)
   if (elsewhere) return { ok: true, source: elsewhere }
   return { ok: false, why: `those words are not in "${file.name}". Copy them exactly from read_material, or leave the quote out` }
+}
+
+/** When the line at this letter of the page was said. */
+export function timeOf(p: Page, letter: number): { at?: number } {
+  let start = 0
+  const line = p.lines.find((l) => (start += l.text.length + 1) > letter)
+  return line?.at === undefined ? {} : { at: line.at }
 }
 
 function original(text: string, flat: Flat, start: number, end: number): string {

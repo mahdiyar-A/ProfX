@@ -1,5 +1,5 @@
 import { unzipSync } from 'fflate'
-import type { Box, FileKind, Line, Page, ReadFile, Warning } from './material.ts'
+import { spokenPages, type Box, type FileKind, type Line, type Page, type ReadFile, type Warning } from './material.ts'
 
 export const LIMITS = { bytes: 150_000_000, unzipped: 60_000_000, pages: 600, charsPerPage: 20_000 }
 
@@ -536,6 +536,22 @@ function textPages(value: string, ext: string): Page[] {
   return splitTextLines(lines)
 }
 
+/** Captions of a lecture: WebVTT and SubRip differ only in details that do not matter here. */
+function captionPages(value: string): Page[] {
+  const lines: Line[] = []
+  for (const block of value.replace(/\r\n?/g, '\n').split(/\n{2,}/)) {
+    const time = /^(?:(\d+):)?(\d{1,2}):(\d{2})[.,]\d+\s*-->.*$/m.exec(block)
+    if (!time) continue
+    const text = decodeEntities(block.slice(time.index + time[0].length).replace(/<v(?:\.\S+)?\s+([^>]+)>/g, '$1: ').replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim()
+    const at = Number(time[1] ?? 0) * 3600 + Number(time[2]) * 60 + Number(time[3])
+    // Live captions repeat the last line while the next one appears.
+    if (text && text !== lines.at(-1)?.text) lines.push({ text, at })
+  }
+  const pages = spokenPages(lines)
+  if (pages.length > LIMITS.pages) throw new TooLargeError('too_large')
+  return pages
+}
+
 function codePages(value: string): Page[] {
   const sourceLines = value.replace(/\r\n?/g, '\n').split('\n')
   const pages: Page[] = []
@@ -547,7 +563,7 @@ function codePages(value: string): Page[] {
   return pages
 }
 
-function instructionsInside(pages: Page[]): boolean {
+export function instructionsInside(pages: Page[]): boolean {
   const orderPatterns = [
     new RegExp(
       '(?:^|[.!?\\n]\\s*)' +
@@ -842,6 +858,10 @@ export async function readFile(name: string, bytes: Uint8Array, pdf?: PdfLib, mo
       const pages = ext === 'xml' ? splitTextLines(htmlText(content)) : textPages(content, ext)
       const warnings: Warning[] = pages.length ? [] : ['empty']
       return withInstructionWarning({ name: safeName, kind: 'text', pages, warnings })
+    }
+    if (ext === 'vtt' || ext === 'srt') {
+      const pages = captionPages(decodeBytes(bytes))
+      return withInstructionWarning({ name: safeName, kind: 'recording', pages, warnings: pages.length ? [] : ['no_speech'] })
     }
     if (isCodeExtension(ext)) {
       const pages = codePages(decodeBytes(bytes))

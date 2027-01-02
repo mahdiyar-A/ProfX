@@ -18,6 +18,7 @@ export const Source = z.object({
   page: z.number().int().positive(),
   text: z.string().trim().min(3).max(400).describe('Exact words copied from that page'),
   match: z.enum(['exact', 'close', 'relayed']).optional(),
+  at: z.number().optional().describe('Leave out'),
 })
 
 // ---------------------------------------------------------------- visuals
