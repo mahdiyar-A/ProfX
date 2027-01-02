@@ -1,4 +1,5 @@
 /** Fixes that came out of a blind test with made-up students, each with the situation it is for. */
+import { shuffled } from '../src/shared/score.ts'
 import { describe, expect, it } from 'vitest'
 import type { Intent } from '../src/server/brain.ts'
 import { forSheet, planToday } from '../src/server/findings.ts'
@@ -313,4 +314,19 @@ it('asks before the reason only once: a belief that comes back gets the reason',
   const fresh = await student([idea('E1')])
   expect((await fresh.next('teach', { idea: 'E1', noticed: ['wrong_belief'] })).how).toMatch(/first time it shows/)
   expect((await fresh.next('teach', { idea: 'E1', noticed: ['wrong_belief'] })).how).toMatch(/Give the reason now/)
+})
+
+it('gives the teacher the rows of a sorting question as the student sees them', async () => {
+  const s = await student([idea('E1')])
+  const items = ['first', 'second', 'third', 'fourth'].map((text, i) => ({ text, group: i % 2 }))
+  const said = await s.call('teach', { title: 'L', course: 'C', ideas: ['E1'], steps: [{ ...ask('E1'), question: { ask: 'Which?', because: 'b', idea: 'E1', answer: { type: 'sort', groups: ['A', 'B'], items } } }] })
+  const q = (await (await s.room()).lesson(/lesson: (\S+)/.exec(said)![1]!)).lesson.steps[0]!.question!
+  expect(said).toContain(`On the screen from top to bottom: ${shuffled(4, q.id!).map((i) => items[i]!.text).join(' / ')}`)
+})
+
+it('an explanation in passing never asks the student to fill in or sort', async () => {
+  const s = await student()
+  const brief = await s.next('brief', { topic: 'demand', kind: 'comparison' })
+  expect(brief.how).toMatch(/no question on the board/)
+  expect(brief.how).not.toMatch(/They fill in|sort new cases|they judge/)
 })

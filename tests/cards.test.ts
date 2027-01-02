@@ -73,7 +73,7 @@ describe('cards', () => {
     expect((await c.call('next_step', { intent: 'teach', course: 'C', graded: 'no', lesson: own.data.lesson })).text).not.toContain('is done. Say so')
     expect((await c.call('get_print', { lesson: own.data.lesson })).error).toBe(true)
     await c.call('change_lesson', { lesson: own.data.lesson, complete: true })
-    expect((await c.call('next_step', { intent: 'teach', course: 'C', graded: 'no', lesson: own.data.lesson })).text).toContain('is done. Say so')
+    expect((await c.call('next_step', { intent: 'teach', course: 'C', graded: 'no', lesson: own.data.lesson })).text).toMatch(/is done\. Say so[\s\S]*"No thanks" or no answer: leave it where it is/)
     const page = await c.call('get_print', { lesson: own.data.lesson })
     expect(page.data.name).toBe('Loss.html')
     expect(page.data.html).toMatch(/Two\?[\s\S]*It halves/)

@@ -160,8 +160,35 @@ Based on a blind test of 0.3.0 with 12 simulated students.
 - Lessons, notes and cheat sheets can be downloaded as a page that prints cleanly. Graphs are named on it, not drawn.
 - One quick look back at an earlier topic in the same sitting, when there is time.
 
-466 unit tests and 58 screen tests passed on GitHub's machine (2 more only take pictures). The packaged plugin did not start at first. The start check caught it, and it is fixed.
+476 unit tests and 58 screen tests passed on GitHub's machine (2 more only take pictures). The packaged plugin did not start at first. The start check caught it, and it is fixed.
+
+### Result
+The same 12 made-up students were taught by a plain chat, by 0.3.0 and by 0.4.0, six turns each. Two judges scored them without knowing who was who. The first try of 0.4.0 was **worse than 0.3.0**, so it was held back, fixed and taught again.
+
+| | First judge (of 5) | Second judge (of 5) | Ranked first, of 24 | Ranked last, of 24 |
+|---|---|---|---|---|
+| Plain chat | 3.99 | 4.38 | 8 | 6 |
+| 0.3.0 | 4.03 | 4.17 | 6 | 10 |
+| 0.4.0, first try | 3.81 | 4.23 | 6 | 14 |
+| 0.4.0, fixed | 4.24 | 4.27 | 10 | 8 |
+
+The first try was scored in an earlier round, where the plain chat got 4.21 and 4.34, and 0.3.0 got 4.02 and 4.38. Head to head, the fixed 0.4.0 and 0.3.0 each won 12 of 24, so the difference is small.
+
+| Found by these chats | Now |
+|---|---|
+| A wrong idea that came back got one more puzzle each time, and the reason came late | One question first, once. When it comes back, the reason |
+| "Spinal accessory (XI)" was marked wrong | The name with the number in brackets is right |
+| A topic they had right an hour ago was taught from the start | One question in another form |
+| "No, I'm good" to keeping a lesson could delete it | It is removed only when they clearly want it gone |
+| A quick explanation was told to let them fill in and sort | It only explains |
+| The teacher could not see in which order a sorting question was shown | It gets the order from the screen |
+| A student who asked for short got five cards and a summary | It asks before each further question and closes in one line |
+
+The last four came from the second round and were not taught again.
+
+In the real Claude app, by typing: one lesson with a new card per slide, and one quiz of three questions. Answers typed in words or as a letter were counted once.
 
 ### Not tested yet
-- Whether the teacher follows the new instructions in real chats: one question first, no repeats, no broken shortcuts.
-- Whether people learn more with it.
+- Tapping an answer, the start button of a quiz and the download inside the real Claude app.
+- Long use. Six turns do not show what it remembers, or its plans and reviews over days.
+- Real students, and whether people learn more with it.

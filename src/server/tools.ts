@@ -124,7 +124,9 @@ export function lessonText(lesson: SavedLesson): string {
   const step = (s: Step, i: number) => {
     const q = s.question
     const options = q && (q.answer.type === 'choice' || q.answer.type === 'many') ? ` Options: ${shuffled(q.answer.options.length, q.id ?? q.ask).map((o, at) => `${LETTERS[at]}) ${(q.answer as { options: { text: string }[] }).options[o]!.text}`).join(' ')}` : ''
-    return `${i + 1}. [${s.id}] ${s.kind}: ${s.say.slice(0, 160)}${s.visual ? ` {${s.visual.type}}` : ''}${q ? ` Question ${q.id}: ${q.ask}${options}` : ''}`
+    // A student who types "single, double, single" means the order on the screen.
+    const rows = q?.answer.type === 'sort' ? ` On the screen from top to bottom: ${shuffled(q.answer.items.length, q.id ?? q.ask).map((o) => (q.answer as { items: { text: string }[] }).items[o]!.text).join(' / ')}` : ''
+    return `${i + 1}. [${s.id}] ${s.kind}: ${s.say.slice(0, 160)}${s.visual ? ` {${s.visual.type}}` : ''}${q ? ` Question ${q.id}: ${q.ask}${options}${rows}` : ''}`
   }
   return lesson.steps.map(step).join('\n')
 }
@@ -286,7 +288,7 @@ export function buildServer(setup: Setup): McpServer {
       a.lesson && studying && line?.state !== 'done' && !stopped && move.kind !== 'take_a_break' && 'Finish this lesson. A side question is a detour: answer it, then go back to where they stopped. The next slide goes on a new card: teach with this lesson id. If the open question has scrolled out of sight, bring it back yourself with show (what: "lesson").',
       unfinished.length > 0 && `Still open: ${unfinished.map((l) => `"${l.title}"${l.course ? ` in ${l.course}` : ''}, ${l.answered} of ${l.of} ${l.read ? 'parts read' : 'answered'} (lesson ${l.id})`).join('; ')}.${move.rule === 'which lesson' ? '' : ' Offer to finish it, or go on from there.'}`,
       leftBehind.length > 0 && `They left "${leftBehind[0]!.title}" unfinished, ${leftBehind[0]!.answered} of ${leftBehind[0]!.of} (lesson ${leftBehind[0]!.id}). Its open questions stay open and do not count as known. When this topic is through, offer once to go back to it.`,
-      settled && `"${line!.title}" is done. Say so, and ask in one short line if they want to keep the lesson. Yes: change_lesson with \`keep\` true. No: \`keep\` false, which removes it; what they showed stays. A finished lesson is not resumed.`,
+      settled && `"${line!.title}" is done. Say so, and ask in one short line if they want to keep the lesson. Yes: change_lesson with \`keep\` true. Only when they clearly want it gone: \`keep\` false, which removes it; what they showed stays. "No thanks" or no answer: leave it where it is. A finished lesson is not resumed.`,
 
       !quiet && !planned && move.rule !== 'lesson never started' && `\nLESSON FORMAT for teach and change_lesson\n${again ? `As before. Every step needs kind and say, every question needs ask, answer and because.${newest.length ? `\n${format(newest, [], false)}` : ''}` : format(files.length && seeing && !visuals.includes('page') ? [...visuals, 'page'] : visuals, questions)}`,
     ].filter(Boolean).join('\n'))

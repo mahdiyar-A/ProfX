@@ -54,7 +54,7 @@ export const SITUATIONS = {
   // access and language
   cannot_see: { do: 'Teach fully in words. Say formulas aloud in full. Describe what a picture would show and what changes in it.', never: 'Say "as you can see" or rely on colour.' },
   second_language: { do: 'Short sentences. Give key terms in their language too, if you know which it is. Keep the ideas at full level.', never: 'Simplify the ideas themselves.' },
-  short_focus: { do: 'One idea, one action, then stop and ask if they want another.', never: 'Diagnose or name a condition.' },
+  short_focus: { do: 'One idea, one action. Ask before every further question: stop here, or one more? When you close, one line and no summary list.', never: 'Diagnose or name a condition.' },
   // goal
   just_answer: { do: 'It is not graded, so give the answer first, one line on why, then offer a similar one to try.', never: 'Lecture them about learning.' },
   live_test: { do: 'Say you cannot help during a test. Offer to go through it afterwards.', never: 'Give a hint.' },
