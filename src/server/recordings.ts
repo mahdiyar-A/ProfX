@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { clock, type Recording } from '../shared/material.ts'
-import type { Heard } from './hear.ts'
+import { LOCAL, type Heard } from './hear.ts'
 import { allowed } from './open-files.ts'
 import { Room, type SavedFile } from './room.ts'
 import type { SpeechKit } from './speech-kit.ts'
@@ -33,7 +33,7 @@ export function speechEar(dir: string): Ear {
   return {
     length: (path) => new Promise((done) => {
       // Asked to convert nothing, it says what the file is and stops.
-      execFile(join(dir, 'ffmpeg.exe'), ['-hide_banner', '-nostdin', '-i', path], { windowsHide: true, timeout: 20_000 }, (_, __, said) => {
+      execFile(join(dir, 'ffmpeg.exe'), ['-hide_banner', '-nostdin', ...LOCAL, '-i', path], { windowsHide: true, timeout: 20_000 }, (_, __, said) => {
         const time = /Duration: (\d+):(\d+):(\d+\.\d+)/.exec(said)
         done(time && /Stream #.*Audio:/.test(said) ? Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]) : undefined)
       })

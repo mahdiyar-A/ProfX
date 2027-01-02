@@ -18,6 +18,8 @@ type Library = {
   getOfflineStreamResultAsJson(stream: object): string
 }
 
+/** A file that is really a playlist may not make the converter open something on the internet. */
+export const LOCAL = ['-protocol_whitelist', 'file']
 const RATE = 16_000
 /** The model hears this much at once. */
 const PIECE = 25 * RATE
@@ -76,7 +78,7 @@ export async function hear(kit: string, path: string, from: number, print: (h: H
     return sentences(tokens, timestamps, at)
   }
 
-  const converter = spawn(join(kit, 'ffmpeg.exe'), ['-v', 'error', '-nostdin', '-ss', String(from), '-i', path, '-vn', '-f', 'f32le', '-ac', '1', '-ar', String(RATE), '-'], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
+  const converter = spawn(join(kit, 'ffmpeg.exe'), ['-v', 'error', '-nostdin', '-ss', String(from), ...LOCAL, '-i', path, '-vn', '-f', 'f32le', '-ac', '1', '-ar', String(RATE), '-'], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
   const piece = new Float32Array(PIECE)
   const bytes = new Uint8Array(piece.buffer)
   let filled = 0
